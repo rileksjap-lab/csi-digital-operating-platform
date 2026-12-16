@@ -310,6 +310,27 @@ export function buildAppraisalPdf(d: AppraisalDetail): Promise<Buffer> {
       gap(8);
     }
 
+    // ── Section 5: marks the SVP adjusted (HR sees what changed and why; the staff member does not) ──
+    if (d.svpChanges.length > 0) {
+      doc.addPage(); doc.y = doc.page.margins.top;
+      text(title, { size: 8, color: GREY });
+      text("SECTION 5: MARKS ADJUSTED BY THE SVP", { size: 13, bold: true });
+      gap(4);
+      const colW = [78, 70, 52, 120, 48];
+      const reasonW = W - colW.reduce((a, b) => a + b, 0);
+      row([{ w: colW[0], text: "When" }, { w: colW[1], text: "By" }, { w: colW[2], text: "Column" }, { w: colW[3], text: "Item" }, { w: colW[4], text: "Mark" }, { w: reasonW, text: "Reason" }], { header: true });
+      for (const c of d.svpChanges) {
+        row([
+          { w: colW[0], text: dateIso(c.changedAt) },
+          { w: colW[1], text: c.changedBy },
+          { w: colW[2], text: c.stage === "self" ? "Employee" : c.stage === "reviewer" ? "Superior" : "Final" },
+          { w: colW[3], text: c.what },
+          { w: colW[4], text: `${c.oldRating ?? "none"} to ${c.newRating ?? "none"}` },
+          { w: reasonW, text: c.reason },
+        ]);
+      }
+    }
+
     // Footer on every page
     const range = doc.bufferedPageRange();
     for (let n = range.start; n < range.start + range.count; n++) {

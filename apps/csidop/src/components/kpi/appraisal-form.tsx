@@ -39,6 +39,10 @@ interface Detail {
   svpOps: { name: string | null; date: string | null };
   svpDept: { signedAt: string | null; signedBy: string | null };
   signOffRights: { hodTicks: boolean; svpTicks: boolean; opsName: boolean; svpSign: boolean };
+  /** The viewer is the SVP using the final-say edit: every change needs a reason. */
+  svpAdjusts: boolean;
+  /** Marks the SVP changed, with the reason. Only sent to the HOD, the SVP and the HR report. */
+  svpChanges: { id: string; stage: Stage; changedBy: string; changedAt: string; key: string; what: string; oldRating: number | null; newRating: number | null; reason: string }[];
 }
 
 interface Draft { rating: number | null; comment: string; evidence: string }
@@ -264,6 +268,7 @@ export default function AppraisalForm({ id }: { id: string }) {
   const [tab, setTab] = useState<TabKey>("A");
   // The HOD / a Solution Manager can pick any column to edit, whatever the step. Null = only their own turn (if any).
   const [mgrStage, setMgrStage] = useState<Stage | null>(null);
+  const [svpReason, setSvpReason] = useState("");
 
   const natural = data ? stageOf(data) : null;
   const stage = mgrStage ?? natural;
@@ -316,7 +321,14 @@ export default function AppraisalForm({ id }: { id: string }) {
 
   // What is still missing, from the screen as it is now (not only what is saved).
   const missing: string[] = [];
-  if (stage) missing.push(...stageProblems(stage, d.lines, d.items, rows));
+  // The SVP's own reason (asked for on saving) stands in for the visible reason and evidence on the Final column;
+  // the server applies the same rule, so the screen does not list them as missing for the SVP.
+  const svpCovered = new Set<string>(
+    d.svpAdjusts && stage === "final"
+      ? [...d.lines.map((l) => `L:${l.id}`), ...d.items.map((i) => `I:${i.id}`)]
+      : d.svpChanges.filter((c) => c.stage === "final").map((c) => c.key)
+  );
+  if (stage) missing.push(...stageProblems(stage, d.lines, d.items, rows, svpCovered));
   if (stage === "reviewer" && !meeting.meetingDate && natural === "reviewer") missing.push("Record the 1:1 meeting");
 
   const setDraft = (k: string, v: Draft) => { setDrafts((p) => ({ ...p, [k]: v })); setMessage(null); };
@@ -327,7 +339,7 @@ export default function AppraisalForm({ id }: { id: string }) {
       ...(k[0] === "L" ? { lineId: k.slice(2) } : { itemId: k.slice(2) }),
       rating: v.rating, comment: v.comment || null, evidence: stage === "final" ? null : v.evidence || null,
     }));
-    const r1 = await call("PUT", `/api/kpi/appraisals/${id}/scores`, { scores, ...(mgrStage ? { stage: mgrStage } : {}) });
+    const r1 = await call("PUT", `/api/kpi/appraisals/${id}/scores`, { scores, ...(mgrStage ? { stage: mgrStage } : {}), ...(d.svpAdjusts && mgrStage ? { reason: svpReason.trim() || null } : {}) });
     if (!r1.ok) { setMessage({ kind: "error", text: r1.message }); return false; }
     if (certEditable) {
       const r2 = await call("PUT", `/api/kpi/appraisals/${id}/certs`, { certs: certs.filter((c) => c.name.trim()).map((c) => ({ name: c.name.trim(), yearLabel: c.yearLabel, category: c.category })) });
@@ -368,13 +380,14 @@ export default function AppraisalForm({ id }: { id: string }) {
     setBusy(true); setMessage(null);
     if (stage && !(await save())) { setBusy(false); return; }
     await mutate();
+    setSvpReason("");
     setMgrStage(next);
     setBusy(false);
   }
 
   async function saveDraft() {
     setBusy(true); setMessage(null);
-    if (await save()) { await mutate(); setMessage({ kind: "ok", text: "Saved." }); }
+    if (await save()) { await mutate(); setSvpReason(""); setMessage({ kind: "ok", text: "Saved." }); }
     setBusy(false);
   }
 
@@ -383,7 +396,7 @@ export default function AppraisalForm({ id }: { id: string }) {
     if (!(await save())) { setBusy(false); return; }
     const r = await call("POST", `/api/kpi/appraisals/${id}/transition`, { action, note: withNote ?? null });
     if (!r.ok) setMessage({ kind: "error", text: r.message, problems: r.problems });
-    else { setNoteFor(null); setNote(""); await mutate(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+    else { setNoteFor(null); setNote(""); setSvpReason(""); await mutate(); window.scrollTo({ top: 0, behavior: "smooth" }); }
     setBusy(false);
   }
 
@@ -551,7 +564,7 @@ export default function AppraisalForm({ id }: { id: string }) {
         <div className="rounded border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-800">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium">Edit this form as</span>
-            {([[null, natural ? "My step" : "View only"], ["self", "Employee (self)"], ["reviewer", "Superior"], ["final", "Final (HOD)"]] as [Stage | null, string][]).map(([k, label]) => (
+            {([[null, natural ? "My step" : "View only"], ["self", "Employee (self)"], ["reviewer", "Superior"], ["final", d.svpAdjusts ? "Final (HOD / SVP)" : "Final (HOD)"]] as [Stage | null, string][]).map(([k, label]) => (
               <button
                 key={label} type="button" disabled={busy} onClick={() => switchStage(k)} aria-pressed={mgrStage === k}
                 className={`rounded border px-3 py-1 text-xs font-medium disabled:opacity-40 ${mgrStage === k ? "border-slate-700 bg-slate-700 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"}`}
@@ -560,10 +573,58 @@ export default function AppraisalForm({ id }: { id: string }) {
               </button>
             ))}
           </div>
-          <p className="mt-1 text-xs text-slate-600">
-            As HOD or Solution Manager you can change any part of this form until it is sent to HR. Pick a column to edit it; every change is recorded in the audit log{d.status === "Finalised" ? ", and the score is recalculated" : ""}.
-          </p>
+          {d.svpAdjusts ? (
+            <>
+              <p className="mt-1 text-xs text-slate-600">
+                As the SVP you have the final say: you can change any column of this form until it is sent to HR. Pick a column to edit it. Every change needs a reason; it is kept on record
+                and shown to the HOD and in the report to HR, but <span className="font-medium">not to {d.staff.name}</span>{d.status === "Finalised" ? ". The score is recalculated" : ""}.
+              </p>
+              {mgrStage !== null && (
+                <label className="mt-2 block text-xs font-medium text-slate-700">
+                  Reason for the change (required when you change anything)
+                  <textarea
+                    rows={2} value={svpReason} onChange={(e) => setSvpReason(e.target.value)} disabled={busy}
+                    className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-sm font-normal text-gray-800"
+                    placeholder="Why are you changing these marks?"
+                  />
+                </label>
+              )}
+            </>
+          ) : (
+            <p className="mt-1 text-xs text-slate-600">
+              As HOD or Solution Manager you can change any part of this form until it is sent to HR. Pick a column to edit it; every change is recorded in the audit log{d.status === "Finalised" ? ", and the score is recalculated" : ""}.
+            </p>
+          )}
         </div>
+      )}
+
+      {d.svpChanges.length > 0 && (
+        <details className="rounded border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" open={d.svpAdjusts}>
+          <summary className="cursor-pointer font-medium">
+            Marks changed by the SVP ({d.svpChanges.length}). Visible to the HOD, the SVP and HR only.
+          </summary>
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-amber-800">
+                  <th className="py-1 pr-3">When</th><th className="pr-3">By</th><th className="pr-3">Column</th><th className="pr-3">Item</th><th className="pr-3">Mark</th><th>Reason</th>
+                </tr>
+              </thead>
+              <tbody>
+                {d.svpChanges.map((c) => (
+                  <tr key={c.id} className="border-t border-amber-200 align-top">
+                    <td className="whitespace-nowrap py-1 pr-3">{new Date(c.changedAt).toLocaleString()}</td>
+                    <td className="pr-3">{c.changedBy}</td>
+                    <td className="pr-3">{c.stage === "self" ? "Employee" : c.stage === "reviewer" ? "Superior" : "Final"}</td>
+                    <td className="pr-3">{c.what}</td>
+                    <td className="whitespace-nowrap pr-3">{c.oldRating ?? "none"} → {c.newRating ?? "none"}</td>
+                    <td>{c.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
       )}
 
       <div role="tablist" aria-label="Appraisal sections" className="flex flex-wrap gap-2">
