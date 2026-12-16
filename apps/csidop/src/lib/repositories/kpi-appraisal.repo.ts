@@ -6,7 +6,7 @@ import { localTodayIso } from "@/lib/dates";
 import { notifyKpiStep } from "@/lib/email/kpi-notify";
 import {
   appraisalTotals, certificateScore, outcomeFor, DEFAULT_COMPONENT_MAX,
-  type CertConfig, type ComponentMax, type ScoredEntry,
+  type CertConfig, type ComponentMax, type OutcomeBand, type ScoredEntry,
 } from "@/lib/kpi/scoring";
 import {
   actsForApprover, allowedActions, canView, checkTransition, editable, hidesOtherRatings, ratingAt, reviewerHasStarted, signOffRights, stageForStatus, stageProblems,
@@ -433,7 +433,8 @@ export async function saveScores(id: string, session: AuthSession, inputs: Score
       const evidence = s.evidence?.trim() || null;
       if (bySvp) {
         const old = before.get(scoreKey(s.lineId, s.itemId));
-        const oldRating = (pick(old, "Rating") as number | null) ?? null;
+        // The mark the SVP saw in that column: where it is still empty, the earlier column's mark stands in for it.
+        const oldRating = old ? ratingAt(old, stage) : null;
         if (oldRating !== s.rating) ratingChanges.push({ lineId: s.lineId ?? null, itemId: s.itemId ?? null, oldRating, newRating: s.rating });
         const oldComment = ((pick(old, "Comment") as string | null) ?? "").trim() || null;
         const oldEvidence = ((pick(old, "Evidence") as string | null) ?? "").trim() || null;
@@ -717,4 +718,51 @@ export async function saveSignOff(id: string, session: AuthSession, input: SignO
   } finally {
     client.release();
   }
+}
+
+// ── Calibration: every staff member's marks on one screen ───────────────────
+
+export interface CalibrationRow {
+  id: string; staffId: string; staffName: string; roleName: string; subTeam: string | null; deptName: string;
+  status: AppraisalStatus;
+  lines: { id: string; lineNo: number; name: string; weight: number }[];
+  items: { id: string; itemNo: number; name: string; weight: number; scaleMax: number; section: "Value" | "Bonus"; inputMode: "Rating" | "Certificates" }[];
+  scores: { lineId: string | null; itemId: string | null; selfRating: number | null; reviewerRating: number | null; finalRating: number | null; finalComment: string | null }[];
+  certScore: number;
+  outcomeBands: OutcomeBand[];
+  /** The SVP may change this person's marks here: Final column only, before it is sent to HR. */
+  canEdit: boolean;
+  changeCount: number;
+}
+
+/** Marks can be changed on this screen only once the HOD review is under way (not while the staff or superior are still filling in). */
+const CALIBRATION_STATUSES: AppraisalStatus[] = ["HODReview", "Finalised"];
+
+export async function listCalibration(cycleId: string, session: AuthSession): Promise<Result<CalibrationRow[]>> {
+  if (session.role !== "SVP" && session.role !== "HOD") return fail(403, "Only the SVP and the HOD can open the calibration screen");
+  const res = await query<AppraisalRow>(
+    `${APPRAISAL_SQL} WHERE a.cycleid = $1 AND ($2 = 'SVP' OR s.deptid = $3) ORDER BY s.name`,
+    [cycleId, session.role, session.departmentId]
+  );
+  const rows: CalibrationRow[] = [];
+  // A few at a time: each appraisal needs its own marks, certificates and change record.
+  for (let i = 0; i < res.rows.length; i += 5) {
+    const batch = await Promise.all(res.rows.slice(i, i + 5).map(async (a) => {
+      const actor = actorOf(session, a);
+      const d = await buildDetail(a, actor);
+      return {
+        id: a.id, staffId: a.staffId, staffName: a.staffName, roleName: a.templateName, subTeam: a.subTeam, deptName: a.deptName,
+        status: a.status,
+        lines: d.lines.map((l) => ({ id: l.id, lineNo: l.lineNo, name: l.name, weight: l.weight })),
+        items: d.items.map((it) => ({ id: it.id, itemNo: it.itemNo, name: it.name, weight: it.weight, scaleMax: it.scaleMax, section: it.section, inputMode: it.inputMode })),
+        scores: d.scores.map((x) => ({ lineId: x.lineId, itemId: x.itemId, selfRating: x.selfRating, reviewerRating: x.reviewerRating, finalRating: x.finalRating, finalComment: x.finalComment })),
+        certScore: d.certResult.score,
+        outcomeBands: d.outcomeBands,
+        canEdit: session.role === "SVP" && d.editable.manager && CALIBRATION_STATUSES.includes(a.status),
+        changeCount: d.svpChanges.length,
+      } satisfies CalibrationRow;
+    }));
+    rows.push(...batch);
+  }
+  return done(rows);
 }
