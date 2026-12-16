@@ -113,6 +113,7 @@ export default function KpiAppraisalsPage() {
           {(isHod || me?.kpiRole === "SVP") && (
             <>
               <Link href="/kpi/setup" className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">KPI setup</Link>
+              <Link href="/kpi/calibration" className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Calibration</Link>
               <Link href="/kpi/hr-report" className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">HR report</Link>
             </>
           )}
