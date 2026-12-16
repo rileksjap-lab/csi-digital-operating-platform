@@ -262,6 +262,13 @@ export async function listAppraisals(cycleId: string, session: AuthSession) {
   });
 }
 
+/** Final marks the SVP has adjusted on this appraisal (their recorded reason covers the usual visible reason). */
+async function adjustedKeys(db: Db, appraisalId: string): Promise<Set<string>> {
+  const res = await db.query<{ lineId: string | null; itemId: string | null }>(
+    `SELECT DISTINCT lineid AS "lineId", itemid AS "itemId" FROM kpi_score_change WHERE appraisalid = $1 AND stage = 'final'`, [appraisalId]);
+  return new Set(res.rows.map((r) => (r.lineId ? `L:${r.lineId}` : `I:${r.itemId}`)));
+}
+
 async function buildDetail(a: AppraisalRow, actor: Actor) {
   const id = a.id;
   const ctx = ctxOf(a);
@@ -275,6 +282,24 @@ async function buildDetail(a: AppraisalRow, actor: Actor) {
        FROM kpi_one_on_one WHERE appraisalid = $1`, [id]),
   ]);
 
+  // What the SVP changed, and why: for the HOD (or the Solution Manager standing in), the SVP and the HR report only.
+  // Never for the staff member or a Solution Manager.
+  const mayReadChanges = actor.role === "HOD" || actor.role === "SVP" || actsForApprover(ctx, actor);
+  const changeRows = mayReadChanges
+    ? (await poolDb.query(
+        `SELECT c.id, c.lineid AS "lineId", c.itemid AS "itemId", c.stage, c.oldrating AS "oldRating", c.newrating AS "newRating",
+                c.reason, c.changedat AS "changedAt", s.name AS "changedBy"
+         FROM kpi_score_change c JOIN staff s ON s.id = c.changedby
+         WHERE c.appraisalid = $1 ORDER BY c.changedat, c.id`, [id])).rows
+    : [];
+  const nameOfPart = new Map<string, string>([...meta.lines.map((l) => [l.id, l.name] as [string, string]), ...meta.items.map((i) => [i.id, i.name] as [string, string])]);
+  const svpChanges = changeRows.map((c: Record<string, unknown>) => ({
+    id: c.id as string, stage: c.stage as Stage, changedBy: c.changedBy as string, changedAt: c.changedAt as string,
+    key: c.lineId ? `L:${c.lineId}` : `I:${c.itemId}`,
+    what: nameOfPart.get((c.lineId ?? c.itemId) as string) ?? "Item",
+    oldRating: c.oldRating as number | null, newRating: c.newRating as number | null, reason: c.reason as string,
+  }));
+
   const hide = hidesOtherRatings(ctx, actor);
   const rows = scoreRes.rows.map((r) =>
     hide ? { ...r, reviewerRating: null, reviewerComment: null, reviewerEvidence: null, finalRating: null, finalComment: null } : r
@@ -286,7 +311,7 @@ async function buildDetail(a: AppraisalRow, actor: Actor) {
   const problems: Partial<Record<Stage, string[]>> = { self: stageProblems("self", meta.lines, meta.items, rows) };
   if (!hide) {
     problems.reviewer = stageProblems("reviewer", meta.lines, meta.items, rows);
-    problems.final = stageProblems("final", meta.lines, meta.items, rows);
+    problems.final = stageProblems("final", meta.lines, meta.items, rows, await adjustedKeys(poolDb, id));
   }
 
   return {
@@ -307,6 +332,9 @@ async function buildDetail(a: AppraisalRow, actor: Actor) {
     signOffRights: signOffRights(ctx, actor),
     totals, snapshot: hide ? null : { total: a.totalPoints, outcome: a.outcome },
     problems, editable: editable(ctx, actor), ratingsHidden: hide, viewerIsEmployee: actor.staffId === a.staffId,
+    // True when the viewer is the SVP using the final-say edit: the form then asks for a reason with every change.
+    svpAdjusts: actor.role === "SVP" && editable(ctx, actor).manager,
+    svpChanges,
     // Set when the viewer is a Solution Manager standing in for the HOD on this appraisal.
     acting: actsForApprover(ctx, actor) && actor.staffId !== a.finalApproverId ? { forName: a.finalApproverName, until: actingHodOf(a)?.to ?? null } : null,
     // Withdrawing is only offered while the superior has not started on it.
@@ -357,7 +385,7 @@ export interface ScoreInput {
   rating: number | null; comment?: string | null; evidence?: string | null;
 }
 
-export async function saveScores(id: string, session: AuthSession, inputs: ScoreInput[], wanted?: Stage): Promise<Result<{ saved: number }>> {
+export async function saveScores(id: string, session: AuthSession, inputs: ScoreInput[], wanted?: Stage, reasonGiven?: string | null): Promise<Result<{ saved: number }>> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -369,6 +397,19 @@ export async function saveScores(id: string, session: AuthSession, inputs: Score
     // Your own turn is always allowed; the HOD and Solution Managers may also edit any other column until it is sent to HR.
     const mine = !!stage && ((stage === "self" && can.self) || (stage === "reviewer" && can.reviewer) || (stage === "final" && can.final));
     if (!stage || !(mine || can.manager)) { await client.query("ROLLBACK"); return fail(403, "You cannot change ratings on this appraisal right now"); }
+
+    // The SVP's adjustments need a reason, and each changed mark is recorded (old, new, who, why).
+    const bySvp = !mine && session.role === "SVP";
+    const scoreKey = (lineId: string | null | undefined, itemId: string | null | undefined) => (lineId ? `L:${lineId}` : `I:${itemId}`);
+    const before = new Map<string, ScoreRow>();
+    if (bySvp) for (const r of (await client.query<ScoreRow>(SCORE_SQL, [id])).rows) before.set(scoreKey(r.lineId, r.itemId), r);
+    const pick = (r: ScoreRow | undefined, field: "Rating" | "Comment" | "Evidence"): number | string | null => {
+      if (!r) return null;
+      const st = stage === "self" ? "self" : stage === "reviewer" ? "reviewer" : "final";
+      return ((r as unknown as Record<string, number | string | null>)[`${st}${field}`] ?? null) as number | string | null;
+    };
+    const ratingChanges: { lineId: string | null; itemId: string | null; oldRating: number | null; newRating: number | null }[] = [];
+    let textChanged = false;
 
     const meta = await loadMeta(client, a);
     const lineIds = new Set(meta.lines.map((l) => l.id));
@@ -390,6 +431,14 @@ export async function saveScores(id: string, session: AuthSession, inputs: Score
       }
       const comment = s.comment?.trim() || null;
       const evidence = s.evidence?.trim() || null;
+      if (bySvp) {
+        const old = before.get(scoreKey(s.lineId, s.itemId));
+        const oldRating = (pick(old, "Rating") as number | null) ?? null;
+        if (oldRating !== s.rating) ratingChanges.push({ lineId: s.lineId ?? null, itemId: s.itemId ?? null, oldRating, newRating: s.rating });
+        const oldComment = ((pick(old, "Comment") as string | null) ?? "").trim() || null;
+        const oldEvidence = ((pick(old, "Evidence") as string | null) ?? "").trim() || null;
+        if (oldComment !== comment || (stage !== "final" && oldEvidence !== evidence)) textChanged = true;
+      }
       const target = s.lineId ? "lineid" : "itemid";
       const cols =
         stage === "self" ? ["selfrating", "selfcomment", "selfevidence"]
@@ -406,15 +455,31 @@ export async function saveScores(id: string, session: AuthSession, inputs: Score
       );
     }
     await client.query(`UPDATE kpi_appraisal SET updatedat = now() WHERE id = $1`, [id]);
-    if (!mine) {
+    const svpReason = reasonGiven?.trim() ?? "";
+    if (bySvp && (ratingChanges.length > 0 || textChanged)) {
+      if (svpReason.length < 5) { await client.query("ROLLBACK"); return fail(400, "Please give a reason for the change (at least a few words). It is kept on record and shown to the HOD and HR, not to the staff member."); }
+      for (const c of ratingChanges) {
+        await client.query(
+          `INSERT INTO kpi_score_change (appraisalid, lineid, itemid, stage, oldrating, newrating, reason, changedby)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [id, c.lineId, c.itemId, stage, c.oldRating, c.newRating, svpReason, session.staffId]
+        );
+      }
+    }
+    if (!mine && (!bySvp || ratingChanges.length > 0 || textChanged)) {
       await insertAuditEntry(
-        { entityName: "KPI_APPRAISAL", entityId: id, action: "Update", fieldName: `Ratings (${stage})`, newValue: `${inputs.length} line(s) edited`, reason: managerReason(a, session), performedBy: session.staffId },
+        {
+          entityName: "KPI_APPRAISAL", entityId: id, action: "Update", fieldName: `Ratings (${stage})`,
+          newValue: bySvp ? `${ratingChanges.length} mark(s) changed` : `${inputs.length} line(s) edited`,
+          reason: bySvp ? `SVP adjustment (${session.displayName || "SVP"}): ${svpReason || "no change made"}` : managerReason(a, session),
+          performedBy: session.staffId,
+        },
         client
       );
     }
     if (a.status === "Finalised" && stage === "final") {
       const rows = (await client.query<ScoreRow>(SCORE_SQL, [id])).rows;
-      const problems = stageProblems("final", meta.lines, meta.items, rows);
+      const problems = stageProblems("final", meta.lines, meta.items, rows, await adjustedKeys(client, id));
       if (problems.length > 0) { await client.query("ROLLBACK"); return fail(409, "A finalised appraisal must keep a complete final score", problems); }
     }
     await refreshSnapshotIfFinalised(client, a, meta);
@@ -511,7 +576,7 @@ export async function transition(
     const meta = await loadMeta(client, a);
     const rows = (await client.query<ScoreRow>(SCORE_SQL, [id])).rows;
     if (check.needs) {
-      const problems = stageProblems(check.needs, meta.lines, meta.items, rows);
+      const problems = stageProblems(check.needs, meta.lines, meta.items, rows, await adjustedKeys(client, id));
       if (problems.length > 0) { await client.query("ROLLBACK"); return fail(409, "The form is not complete yet", problems); }
     }
     if (action === "withdraw") {

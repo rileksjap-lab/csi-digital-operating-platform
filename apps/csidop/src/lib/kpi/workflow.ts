@@ -69,9 +69,15 @@ export const isManager = (actor: Actor) => actor.role === "HOD" || actor.role ==
  * The HOD and Solution Managers may change any part of any appraisal in their department
  * until it is sent to HR, whatever step it is at. Not their own, and a Solution Manager
  * leaves the HOD's appraisal alone.
+ *
+ * The SVP has the final say: the same right on every appraisal in any department, the HOD's
+ * included, until it is sent to HR. Not their own. Unlike the HOD, every change the SVP makes
+ * needs a reason, which the repository enforces and records.
  */
 export function managerMayEdit(ctx: WorkflowContext, actor: Actor): boolean {
-  if (!isManager(actor) || actor.staffId === ctx.staffId || ctx.status === "SentToHR") return false;
+  if (actor.staffId === ctx.staffId || ctx.status === "SentToHR") return false;
+  if (actor.role === "SVP") return true;
+  if (!isManager(actor)) return false;
   return actor.role === "HOD" || ctx.staffRole !== "HOD";
 }
 
@@ -237,8 +243,14 @@ function ownRating(row: ScoreRow, stage: Stage): number | null {
   return stage === "self" ? row.selfRating : stage === "reviewer" ? row.reviewerRating : row.finalRating;
 }
 
-/** What is still missing or wrong before this stage can be submitted. Empty = ready. */
-export function stageProblems(stage: Stage, lines: LineMeta[], items: ItemMeta[], rows: ScoreRow[]): string[] {
+/**
+ * What is still missing or wrong before this stage can be submitted. Empty = ready.
+ *
+ * `covered` holds the keys ("L:<id>" / "I:<id>") of final marks the SVP has adjusted. The SVP's recorded
+ * reason stands in for the visible reason and evidence otherwise required on the Final column, so those
+ * two checks are skipped for them (the reason is deliberately kept off the staff member's view).
+ */
+export function stageProblems(stage: Stage, lines: LineMeta[], items: ItemMeta[], rows: ScoreRow[], covered: ReadonlySet<string> = new Set()): string[] {
   const problems: string[] = [];
   const byLine = new Map(rows.filter((r) => r.lineId).map((r) => [r.lineId as string, r]));
   const byItem = new Map(rows.filter((r) => r.itemId).map((r) => [r.itemId as string, r]));
@@ -248,10 +260,11 @@ export function stageProblems(stage: Stage, lines: LineMeta[], items: ItemMeta[]
     const rating = row ? ownRating(row, stage) : null;
     if (!row || rating === null) { problems.push(`Rate "${l.name}"`); continue; }
     if (!Number.isInteger(rating) || rating < 1 || rating > KRA_RATING_MAX) { problems.push(`"${l.name}": rating must be 1 to ${KRA_RATING_MAX}`); continue; }
-    if (l.evidenceRequired && rating > NO_EVIDENCE_RATING_CAP && !hasEvidence(row, stage)) {
+    const adjusted = stage === "final" && covered.has(`L:${l.id}`);
+    if (!adjusted && l.evidenceRequired && rating > NO_EVIDENCE_RATING_CAP && !hasEvidence(row, stage)) {
       problems.push(`"${l.name}": a rating above ${NO_EVIDENCE_RATING_CAP} needs supporting evidence`);
     }
-    if (stage === "final" && row.reviewerRating !== null && rating !== row.reviewerRating && !filled(row.finalComment)) {
+    if (!adjusted && stage === "final" && row.reviewerRating !== null && rating !== row.reviewerRating && !filled(row.finalComment)) {
       problems.push(`"${l.name}": give a reason for changing the superior's rating`);
     }
   }
@@ -261,7 +274,7 @@ export function stageProblems(stage: Stage, lines: LineMeta[], items: ItemMeta[]
     const rating = row ? ownRating(row, stage) : null;
     if (!row || rating === null) { problems.push(`Score "${i.name}"`); continue; }
     if (!Number.isInteger(rating) || rating < 1 || rating > i.scaleMax) { problems.push(`"${i.name}": score must be 1 to ${i.scaleMax}`); continue; }
-    if (stage === "final" && row.reviewerRating !== null && rating !== row.reviewerRating && !filled(row.finalComment)) {
+    if (stage === "final" && !covered.has(`I:${i.id}`) && row.reviewerRating !== null && rating !== row.reviewerRating && !filled(row.finalComment)) {
       problems.push(`"${i.name}": give a reason for changing the superior's score`);
     }
   }

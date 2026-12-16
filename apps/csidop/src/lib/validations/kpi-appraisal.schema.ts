@@ -17,6 +17,8 @@ export const scoresSchema = z.object({
     .max(100),
   /** Which column to save into. Only needed when the HOD / a Solution Manager edits a column that is not theirs by turn. */
   stage: z.enum(["self", "reviewer", "final"]).optional(),
+  /** Required when the SVP changes marks: why. Kept on record, never shown to the staff member. */
+  reason: text(1000).nullable().optional(),
 });
 
 export const certsSchema = z.object({
