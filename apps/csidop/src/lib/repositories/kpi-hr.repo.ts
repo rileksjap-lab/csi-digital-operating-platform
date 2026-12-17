@@ -48,7 +48,8 @@ export async function getHrReport(cycleId: string, session: AuthSession): Promis
   const batch = rows;
   const ready = batch.filter((r) => r.status === "Finalised" || r.status === "SentToHR");
   const pending = batch.filter((r) => r.status === "Finalised");
-  const blockers = batch.filter((r) => r.status !== "Finalised" && r.status !== "SentToHR").map((r) => `${r.name}: ${STATUS_LABEL[r.status]}`);
+  const notReady = batch.filter((r) => r.status !== "Finalised" && r.status !== "SentToHR");
+  const blockers = notReady.map((r) => `${r.name}: ${STATUS_LABEL[r.status]}`);
 
   const history = await query(
     `SELECT h.sentat AS "sentAt", s.name AS "sentBy", h.recipients, cardinality(h.appraisalids) AS count, h.status, h.error
@@ -58,7 +59,10 @@ export async function getHrReport(cycleId: string, session: AuthSession): Promis
   let cannotSend: string | null = null;
   if (recipients.length === 0) cannotSend = "No HR email address is set. Add one in KPI Setup, under Cycle & certifications.";
   else if (batch.length === 0) cannotSend = "There are no appraisals to send yet.";
-  else if (blockers.length > 0) cannotSend = `${blockers.length} appraisal${blockers.length === 1 ? " is" : "s are"} not finalised yet.`;
+  else if (ready.length === 0) cannotSend = "No appraisal is finalised yet, so there is nothing to send.";
+  // Appraisals still in progress no longer block the send (someone may have left, or not be due an appraisal):
+  // the finalised ones go now and the rest stay out of the email. The HOD must confirm that explicitly.
+  const partial = cannotSend === null && notReady.length > 0;
 
   return {
     ok: true,
@@ -69,7 +73,7 @@ export async function getHrReport(cycleId: string, session: AuthSession): Promis
       attachments: [`KPI_summary.csv`, ...ready.map((r) => `KPI_${r.name.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "")}.pdf`)],
       rows,
       counts: { total: rows.length, ready: ready.length, pending: pending.length, sent: ready.length - pending.length },
-      blockers, cannotSend,
+      blockers, cannotSend, partial,
       canSend: cannotSend === null,
       history: history.rows,
     },
@@ -89,19 +93,22 @@ const toSummary = (r: Row): SummaryRow => ({
   status: STATUS_LABEL[r.status], kra: r.kra, value: r.value, bonus: r.bonus, total: r.total, outcome: r.outcome, finalisedAt: r.finalisedAt,
 });
 
-export async function sendToHr(cycleId: string, session: AuthSession, opts: { resend: boolean }): Promise<Result<{ sent: number; newlySent: number; simulated: boolean; recipients: string[] }>> {
+export async function sendToHr(cycleId: string, session: AuthSession, opts: { resend: boolean; partial?: boolean }): Promise<Result<{ sent: number; newlySent: number; simulated: boolean; recipients: string[]; leftOut: number }>> {
   const report = await getHrReport(cycleId, session);
   if (!report.ok) return report;
   const r = report.value as {
-    cycle: { name: string }; recipients: string[]; subject: string; canSend: boolean; cannotSend: string | null; blockers: string[];
+    cycle: { name: string }; recipients: string[]; subject: string; canSend: boolean; cannotSend: string | null; blockers: string[]; partial: boolean;
     rows: Row[]; counts: { pending: number };
   };
   if (!r.canSend) return fail(409, r.cannotSend ?? "Cannot send yet", r.blockers);
+  if (r.partial && !opts.partial) return fail(409, `${r.blockers.length} appraisal${r.blockers.length === 1 ? " is" : "s are"} not finalised and would be left out. Please confirm you want to send without ${r.blockers.length === 1 ? "it" : "them"}.`, r.blockers);
   if (r.counts.pending === 0 && !opts.resend) return fail(409, "Everything in this cycle has already been sent to HR. Use resend if HR needs the files again.");
 
   const batch = r.rows.filter((x) => x.status === "Finalised" || x.status === "SentToHR");
+  const leftOut = r.rows.length - batch.length;
+  // The summary lists only the people included in this email, so HR never sees blank rows for someone who is not part of it.
   const attachments: { filename: string; content: Buffer; contentType: string }[] = [
-    { filename: "KPI_summary.csv", content: buildSummaryCsv(r.rows.map(toSummary)), contentType: "text/csv; charset=utf-8" },
+    { filename: "KPI_summary.csv", content: buildSummaryCsv(batch.map(toSummary)), contentType: "text/csv; charset=utf-8" },
   ];
   for (const row of batch) {
     const detail = await getAppraisalForReport(row.id);
@@ -114,6 +121,7 @@ export async function sendToHr(cycleId: string, session: AuthSession, opts: { re
     `Final KPI appraisal results for ${r.cycle.name} are attached.`,
     "",
     `Staff included: ${batch.length}`,
+    ...(leftOut > 0 ? [`Not included: ${leftOut} (appraisal not finalised or not required for this cycle).`] : []),
     "Attached: KPI_summary.csv (one line per person) and one PDF form per person.",
     "",
     `Sent by ${sender.rows[0]?.name ?? "CSI"} from the CSI Digital Operating Platform.`,
@@ -160,5 +168,5 @@ export async function sendToHr(cycleId: string, session: AuthSession, opts: { re
   } finally {
     client.release();
   }
-  return { ok: true, value: { sent: batch.length, newlySent: newly, simulated, recipients: r.recipients } };
+  return { ok: true, value: { sent: batch.length, newlySent: newly, simulated, recipients: r.recipients, leftOut } };
 }

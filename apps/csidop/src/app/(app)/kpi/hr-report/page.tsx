@@ -21,6 +21,7 @@ interface Report {
   blockers: string[];
   cannotSend: string | null;
   canSend: boolean;
+  partial: boolean;
   history: { sentAt: string; sentBy: string; recipients: string[]; count: number; status: "Sent" | "Failed" | "Simulated"; error: string | null }[];
 }
 interface Cycles { cycles: { id: string; name: string }[]; cycleId: string | null }
@@ -47,17 +48,18 @@ export default function HrReportPage() {
   if (!cycles || (activeId && !data)) return <div className="py-12 text-center text-sm text-gray-400">Loading…</div>;
   if (!activeId || !data) return <div className="rounded-lg border border-gray-200 bg-white p-6 text-sm text-gray-500">There is no KPI cycle yet.</div>;
 
-  async function send(resend: boolean) {
+  async function send(resend: boolean, partial: boolean) {
     setBusy(true); setResult(null);
-    const res = await fetch("/api/kpi/hr-report/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cycleId: activeId, resend }) });
+    const res = await fetch("/api/kpi/hr-report/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cycleId: activeId, resend, partial }) });
     const json = await res.json().catch(() => null);
     if (json?.success) {
-      const d = json.data as { sent: number; newlySent: number; simulated: boolean; recipients: string[] };
+      const d = json.data as { sent: number; newlySent: number; simulated: boolean; recipients: string[]; leftOut: number };
+      const left = d.leftOut > 0 ? ` ${d.leftOut} not finalised ${d.leftOut === 1 ? "appraisal was" : "appraisals were"} left out.` : "";
       setResult({
         kind: "ok",
-        text: d.simulated
+        text: (d.simulated
           ? `Test run: the email was not really sent because no mail server is set up here. ${d.sent} appraisals were included and ${d.newlySent} marked as sent.`
-          : `Sent to ${d.recipients.join(", ")}: ${d.sent} appraisals (${d.newlySent} newly marked as sent to HR).`,
+          : `Sent to ${d.recipients.join(", ")}: ${d.sent} appraisals (${d.newlySent} newly marked as sent to HR).`) + left,
       });
       setConfirming(false);
       await mutate();
@@ -112,15 +114,22 @@ export default function HrReportPage() {
           <p><span className="text-xs text-gray-500">To: </span>{d.recipients.length ? d.recipients.join(", ") : <span className="text-amber-700">not set</span>}</p>
           <p><span className="text-xs text-gray-500">Subject: </span>{d.subject}</p>
           <p><span className="text-xs text-gray-500">Attached: </span>a summary (CSV) and one PDF form for each finalised person ({d.attachments.length - 1} PDFs).</p>
-          {d.cannotSend && <p className="rounded bg-amber-50 px-3 py-2 text-amber-900">{d.cannotSend}{d.blockers.length > 0 ? ` (${d.blockers.slice(0, 4).join("; ")}${d.blockers.length > 4 ? "…" : ""})` : ""}</p>}
+          {d.cannotSend && <p className="rounded bg-amber-50 px-3 py-2 text-amber-900">{d.cannotSend}</p>}
+          {d.partial && (
+            <div className="rounded bg-amber-50 px-3 py-2 text-amber-900">
+              <p>{d.blockers.length} appraisal{d.blockers.length === 1 ? " is" : "s are"} not finalised and will <strong>not</strong> be included. You can still send the {d.counts.ready} finalised now.</p>
+              <ul className="mt-1 list-disc pl-5 text-xs">{d.blockers.map((b) => <li key={b}>{b}</li>)}</ul>
+            </div>
+          )}
           {result && <p className={`rounded px-3 py-2 ${result.kind === "ok" ? "bg-green-50 text-green-800" : "bg-red-50 text-red-700"}`}>{result.text}</p>}
 
           {confirming ? (
             <div className="rounded border border-primary-200 bg-primary-50 p-4">
               <p className="font-medium text-gray-800">Send these results to {d.recipients.join(", ")}?</p>
               <p className="mt-1 text-xs text-gray-600">{d.counts.ready} appraisals will be attached. The finalised ones are marked as sent to HR and locked.</p>
+              {d.partial && <p className="mt-1 text-xs font-medium text-amber-800">{d.blockers.length} not-finalised appraisal{d.blockers.length === 1 ? " is" : "s are"} left out of this email and {d.blockers.length === 1 ? "stays" : "stay"} open.</p>}
               <div className="mt-3 flex gap-2">
-                <button onClick={() => send(d.counts.pending === 0)} disabled={busy} className="rounded bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-40">
+                <button onClick={() => send(d.counts.pending === 0, d.partial)} disabled={busy} className="rounded bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-40">
                   {busy ? "Sending…" : d.counts.pending === 0 ? "Yes, resend" : "Yes, send now"}
                 </button>
                 <button onClick={() => setConfirming(false)} disabled={busy} className="rounded border border-gray-300 bg-white px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">Cancel</button>
@@ -128,7 +137,7 @@ export default function HrReportPage() {
             </div>
           ) : (
             <button onClick={() => { setConfirming(true); setResult(null); }} disabled={!d.canSend} className="rounded bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-40">
-              {d.counts.pending === 0 && d.counts.ready > 0 ? "Resend to HR" : "Send to HR"}
+              {d.counts.pending === 0 && d.counts.ready > 0 ? "Resend to HR" : d.partial ? `Send the ${d.counts.ready} finalised to HR` : "Send to HR"}
             </button>
           )}
         </div>
