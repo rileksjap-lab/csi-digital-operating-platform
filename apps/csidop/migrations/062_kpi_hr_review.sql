@@ -10,7 +10,10 @@
 --  * A new, deliberately narrow role "HR" (HR Officer). The application only lets
 --    this role reach the HR review screens (enforced on the server).
 --  * KPI_HR_RATING: HR's own rating per item. It is kept apart from the
---    superior's and the HOD's ratings and never changes the finalised total.
+--    superior's and the HOD's ratings while HR works. When HR completes the
+--    review, HR's marks REPLACE the HOD's marks for the 17 items in the final
+--    result (the stored total and outcome are recalculated); the HOD's own marks
+--    are kept. Reopening the review puts the HOD's marks back.
 --  * KPI_APPRAISAL.HrCompletedAt / HrCompletedBy: HR has finished its column.
 --    The appraisal Status stays as it is (Finalised, SentToHR).
 -- ════════════════════════════════════════════════════════════════════════════
@@ -30,7 +33,7 @@ CREATE TABLE KPI_HR_RATING (
     CONSTRAINT uq_kpihrrating UNIQUE (AppraisalId, ItemId),
     CONSTRAINT chk_kpihrrating_rating CHECK (Rating BETWEEN 1 AND 10)
 );
-COMMENT ON TABLE KPI_HR_RATING IS 'HR''s own rating of each of the 17 appraisal items (the HR column of the form). Separate from the superior and HOD ratings; it does not change the finalised total. The upper limit per item is the item''s ScaleMax, checked by the application.';
+COMMENT ON TABLE KPI_HR_RATING IS 'HR''s own rating of each of the 17 appraisal items (the HR column of the form). Kept apart from the superior and HOD ratings. Once the review is completed, these replace the HOD''s marks for the 17 items in the result. The upper limit per item is the item''s ScaleMax, checked by the application.';
 
 ALTER TABLE KPI_APPRAISAL ADD COLUMN HrCompletedAt TIMESTAMPTZ;
 ALTER TABLE KPI_APPRAISAL ADD COLUMN HrCompletedBy UUID REFERENCES STAFF(Id) ON DELETE RESTRICT;

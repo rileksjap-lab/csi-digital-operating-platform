@@ -121,7 +121,7 @@ export default function HrReportPage() {
       </div>
       {d.counts.sent > 0 && (
         <p className="text-sm text-gray-600">
-          HR is filling in its own column in CSIDOP: <strong>{hrDone}</strong> completed, <strong>{hrOpen}</strong> still open. HR&apos;s marks are shown beside yours on the PDF form and do not change the totals below.
+          HR is filling in its own column in CSIDOP: <strong>{hrDone}</strong> completed, <strong>{hrOpen}</strong> still open. When HR completes an appraisal, <strong>HR&apos;s marks replace the HOD&apos;s marks</strong> for the 17 items, so the HR /40, Bonus /20, Total and Outcome below are then HR&apos;s. The PDF form shows both columns.
         </p>
       )}
 
@@ -184,7 +184,7 @@ export default function HrReportPage() {
                   {!r.sentToHrAt ? <span className="text-gray-400">–</span> : r.hrCompletedAt ? (
                     <div>
                       <span className="rounded-full bg-green-50 px-2 py-0.5 text-green-700">Completed</span>
-                      <div className="mt-1 text-gray-600">HR column: {fmt(r.hrValue)} /40 · bonus {fmt(r.hrBonus)} /20</div>
+                      <div className="mt-1 text-gray-600">Totals use HR&apos;s marks</div>
                       {reopenFor === r.id ? (
                         <div className="mt-1 space-y-1">
                           <input value={reopenReason} onChange={(e) => setReopenReason(e.target.value)} placeholder="Why does HR need to change it?" className="w-48 rounded border border-gray-300 px-2 py-1 text-xs" />

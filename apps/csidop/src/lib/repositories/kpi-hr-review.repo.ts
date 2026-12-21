@@ -3,13 +3,16 @@ import { insertAuditEntry } from "@/lib/db/audit";
 import type { AuthSession } from "@/lib/types/api";
 import { ratingAt } from "@/lib/kpi/workflow";
 import { componentPoints, DEFAULT_COMPONENT_MAX, type ComponentMax } from "@/lib/kpi/scoring";
-import { getAppraisalForReport, type Fail, type Result } from "@/lib/repositories/kpi-appraisal.repo";
+import { getAppraisalForReport, recomputeResultWithHr, type Fail, type Result } from "@/lib/repositories/kpi-appraisal.repo";
 
 // HR fills in its own column of the KPI appraisal (the 17 items) inside CSIDOP.
 // HR sees the appraisals the HOD has sent to HR, rates every item, and presses
-// Complete. HR's ratings are kept apart from the superior's and the HOD's and
-// never change the finalised total. The HOD or the SVP can reopen a completed
-// review (with a reason) if HR needs to correct something.
+// Complete. HR's ratings are kept apart from the superior's and the HOD's while
+// HR works. When HR completes the review, HR's marks REPLACE the HOD's marks for
+// the 17 items in the final result (the total and outcome are recalculated); the
+// HOD's own marks are kept and still shown. The HOD or the SVP can reopen a
+// completed review (with a reason), which puts the HOD's marks back until HR
+// completes it again.
 
 const fail = (status: Fail["status"], message: string, problems?: string[]): Fail => ({ ok: false, status, message, problems });
 const done = <T>(value: T) => ({ ok: true as const, value });
@@ -120,6 +123,8 @@ export async function getHrReview(id: string, session: AuthSession): Promise<Res
     };
   });
   const hrNow = hrPoints(d.items as unknown as ItemRef[], new Map(hr.rows.map((r) => [r.itemId, r.rating])), max);
+  // The HOD's own column, from the HOD's marks (d.totals already uses HR's marks once HR has completed).
+  const hodNow = hrPoints(d.items as unknown as ItemRef[], new Map(items.filter((i) => i.hodScore !== null).map((i) => [i.id, i.hodScore as number])), max);
   return done({
     id: d.id,
     staff: d.staff, deptName: d.deptName, cycle: d.cycle,
@@ -128,7 +133,8 @@ export async function getHrReview(id: string, session: AuthSession): Promise<Res
     locked: !!completed.rows[0]?.at,
     items, certs: d.certs,
     componentMax: max,
-    totals: { hod: { value: d.totals.value, bonus: d.totals.bonus }, hr: hrNow },
+    totals: { hod: hodNow, hr: hrNow, kra: d.totals.kra, current: d.totals.total, currentOutcome: d.snapshot?.outcome ?? null },
+    outcomeBands: d.outcomeBands,
   });
 }
 
@@ -204,8 +210,14 @@ export async function completeHrReview(id: string, session: AuthSession): Promis
 
     const upd = await client.query<{ at: string }>(
       `UPDATE kpi_appraisal SET hrcompletedat = now(), hrcompletedby = $2, updatedat = now() WHERE id = $1 RETURNING hrcompletedat AS at`, [id, session.staffId]);
+    // HR's marks now replace the HOD's marks in the result.
+    const result = await recomputeResultWithHr(client as never, id);
     await insertAuditEntry(
       { entityName: "KPI_APPRAISAL", entityId: id, action: "StatusChange", fieldName: "HR review", oldValue: "Open", newValue: "Completed", performedBy: session.staffId },
+      client as never);
+    await insertAuditEntry(
+      { entityName: "KPI_APPRAISAL", entityId: id, action: "Update", fieldName: "Total points", oldValue: result.oldTotal === null ? null : String(result.oldTotal), newValue: String(result.newTotal),
+        reason: `HR's marks replaced the HOD's marks for the 17 items.${result.oldOutcome !== result.newOutcome ? ` Outcome: ${result.oldOutcome ?? "-"} -> ${result.newOutcome ?? "-"}.` : ""}`.slice(0, 500), performedBy: session.staffId },
       client as never);
     await client.query("COMMIT");
     return done({ completedAt: upd.rows[0].at });
@@ -231,8 +243,14 @@ export async function reopenHrReview(id: string, session: AuthSession, reason: s
     if (!a || !a.sentToHrAt) { await client.query("ROLLBACK"); return fail(404, "Appraisal not found"); }
     if (!a.hrCompletedAt) { await client.query("ROLLBACK"); return fail(409, "The HR review is not completed, so there is nothing to reopen"); }
     await client.query(`UPDATE kpi_appraisal SET hrcompletedat = NULL, hrcompletedby = NULL, updatedat = now() WHERE id = $1`, [id]);
+    // The HOD's marks count again until HR completes the review once more.
+    const result = await recomputeResultWithHr(client as never, id);
     await insertAuditEntry(
       { entityName: "KPI_APPRAISAL", entityId: id, action: "StatusChange", fieldName: "HR review", oldValue: "Completed", newValue: "Open", reason: reason.trim().slice(0, 500), performedBy: session.staffId },
+      client as never);
+    await insertAuditEntry(
+      { entityName: "KPI_APPRAISAL", entityId: id, action: "Update", fieldName: "Total points", oldValue: result.oldTotal === null ? null : String(result.oldTotal), newValue: String(result.newTotal),
+        reason: "HR review reopened: the HOD's marks count again until HR completes it", performedBy: session.staffId },
       client as never);
     await client.query("COMMIT");
     return done({ reopened: true as const });

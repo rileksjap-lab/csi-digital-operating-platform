@@ -6,7 +6,7 @@ import Link from "next/link";
 import useSWR from "swr";
 import { apiFetcher } from "@/lib/api/fetcher";
 import { useAuthStore } from "@/lib/stores/auth.store";
-import { componentPoints } from "@/lib/kpi/scoring";
+import { componentPoints, outcomeFor } from "@/lib/kpi/scoring";
 
 interface Item {
   id: string; itemNo: number; section: "Value" | "Bonus"; name: string; description: string | null; weight: number; scaleMax: number;
@@ -21,7 +21,8 @@ interface Review {
   items: Item[];
   certs: { id: string; name: string; yearLabel: string | null; category: string }[];
   componentMax: { value: number; bonus: number };
-  totals: { hod: { value: number; bonus: number }; hr: { value: number; bonus: number } };
+  totals: { hod: { value: number; bonus: number }; hr: { value: number; bonus: number }; kra: number; current: number; currentOutcome: string | null };
+  outcomeBands: { minScore: number; outcome: string }[];
 }
 
 const num = (n: number) => Math.round(n * 10) / 10;
@@ -62,6 +63,9 @@ export default function HrReviewFormPage() {
   const d = data;
   const locked = d.locked;
   const allRated = live.rated === d.items.length;
+  // What the final result becomes when HR completes: the KRA points stay, HR's marks replace the HOD's for the 17 items.
+  const newTotal = Math.round((d.totals.kra + live.value + live.bonus) * 100) / 100;
+  const newOutcome = outcomeFor(newTotal, d.outcomeBands);
 
   async function save(): Promise<boolean> {
     setBusy(true); setMsg(null);
@@ -80,7 +84,7 @@ export default function HrReviewFormPage() {
     const res = await fetch(`/api/kpi/hr-review/${id}/complete`, { method: "POST" });
     const json = await res.json().catch(() => null);
     setBusy(false); setConfirming(false);
-    if (json?.success) { await mutate(); setMsg({ kind: "ok", text: "HR review completed. The HOD can now see HR's column on the form." }); }
+    if (json?.success) { await mutate(); setMsg({ kind: "ok", text: "HR review completed. Your marks now replace the HOD's marks in the final result." }); }
     else setMsg({ kind: "error", text: json?.error?.message ?? "Could not complete", list: (json?.error?.errors ?? []).map((e: { message: string }) => e.message) });
   }
 
@@ -88,7 +92,7 @@ export default function HrReviewFormPage() {
     <section className="overflow-hidden rounded-lg border border-gray-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 bg-gray-50 px-5 py-3">
         <h2 className="text-sm font-semibold text-gray-800">{title}</h2>
-        <span className="text-xs text-gray-600">HOD column {num(hodPts)} / {max} &nbsp;·&nbsp; HR column <strong>{num(hrPts)}</strong> / {max}</span>
+        <span className="text-xs text-gray-600">HOD&apos;s marks {num(hodPts)} / {max} &nbsp;·&nbsp; HR&apos;s marks (these count) <strong>{num(hrPts)}</strong> / {max}</span>
       </div>
       <div className="divide-y divide-gray-100">
         {items.map((i) => (
@@ -140,10 +144,12 @@ export default function HrReviewFormPage() {
 
       {locked && (
         <div className="rounded border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
-          Completed{d.completedBy ? ` by ${d.completedBy}` : ""}{d.completedAt ? ` on ${new Date(d.completedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : ""}. It is locked. If something must change, ask the HOD to reopen it.
+          Completed{d.completedBy ? ` by ${d.completedBy}` : ""}{d.completedAt ? ` on ${new Date(d.completedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : ""}. Your marks are now the ones used in the result (total {num(d.totals.current)} / 120). It is locked. If something must change, ask the HOD to reopen it.
         </div>
       )}
-      <p className="text-sm text-gray-600">Rate every item yourself. The HOD&apos;s mark is shown for reference; your marks are kept separately and do not change the appraisal total. {d.items.length} items.</p>
+      <p className="rounded border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        Rate every item yourself ({d.items.length} items). The HOD&apos;s mark is shown for reference only. <strong>When you complete the review, your marks replace the HOD&apos;s marks</strong> for these items in the final KPI result (the KRA points stay as they are), so the total and outcome change.
+      </p>
 
       {section("Section 1: Individual evaluation (HR)", d.items.filter((i) => i.section === "Value"), d.componentMax.value, d.totals.hod.value, live.value)}
       {section("Section 2: Bonus marks", d.items.filter((i) => i.section === "Bonus"), d.componentMax.bonus, d.totals.hod.bonus, live.bonus)}
@@ -159,7 +165,10 @@ export default function HrReviewFormPage() {
         <div className="sticky bottom-0 -mx-4 border-t border-gray-200 bg-white/95 px-4 py-3 backdrop-blur lg:-mx-6 lg:px-6">
           {confirming ? (
             <div className="flex flex-wrap items-center gap-3">
-              <p className="text-sm text-gray-800">Complete the HR review for {d.staff.name}? It will be locked.</p>
+              <div className="text-sm text-gray-800">
+                <p>Complete the HR review for {d.staff.name}? Your marks will replace the HOD&apos;s marks and the review will be locked.</p>
+                <p className="mt-1 text-xs text-gray-600">Total {num(d.totals.current)} → <strong>{num(newTotal)}</strong> / 120{newOutcome && newOutcome !== d.totals.currentOutcome ? <> · outcome changes to <strong>{newOutcome}</strong></> : null}</p>
+              </div>
               <button onClick={complete} disabled={busy} className="rounded bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:opacity-40">{busy ? "Working…" : "Yes, complete"}</button>
               <button onClick={() => setConfirming(false)} disabled={busy} className="rounded border border-gray-300 bg-white px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">Cancel</button>
             </div>

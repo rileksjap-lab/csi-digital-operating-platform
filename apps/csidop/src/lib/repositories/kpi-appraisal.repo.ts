@@ -135,13 +135,14 @@ async function loadCerts(db: Db, id: string) {
 }
 
 /** Points per component at the given stage's ratings. The certification item is calculated, never typed. */
-function totalsAt(meta: Meta, rows: ScoreRow[], certScore: number, stage: Stage) {
+function totalsAt(meta: Meta, rows: ScoreRow[], certScore: number, stage: Stage, hrOverride?: Map<string, number>) {
   const byLine = new Map(rows.filter((r) => r.lineId).map((r) => [r.lineId as string, r]));
   const byItem = new Map(rows.filter((r) => r.itemId).map((r) => [r.itemId as string, r]));
   const kra: ScoredEntry[] = meta.lines.map((l) => ({ weight: l.weight, scaleMax: 5, score: byLine.has(l.id) ? ratingAt(byLine.get(l.id)!, stage) : null }));
   const entry = (i: Meta["items"][number]): ScoredEntry => ({
     weight: i.weight, scaleMax: i.scaleMax,
-    score: i.inputMode === "Certificates" ? certScore : byItem.has(i.id) ? ratingAt(byItem.get(i.id)!, stage) : null,
+    // Once HR has completed its review, HR's mark replaces the HOD's for every one of the 17 items (certifications included).
+    score: hrOverride?.has(i.id) ? hrOverride.get(i.id)! : i.inputMode === "Certificates" ? certScore : byItem.has(i.id) ? ratingAt(byItem.get(i.id)!, stage) : null,
   });
   const totals = appraisalTotals(
     { kra, value: meta.items.filter((i) => i.section === "Value").map(entry), bonus: meta.items.filter((i) => i.section === "Bonus").map(entry) },
@@ -293,12 +294,11 @@ async function buildDetail(a: AppraisalRow, actor: Actor) {
          WHERE c.appraisalid = $1 ORDER BY c.changedat, c.id`, [id])).rows
     : [];
   // HR's own column of the form: for the HOD, the SVP and the HR report only. Never for the staff member or a Solution Manager.
-  const hrRows = mayReadChanges
-    ? (await poolDb.query(`SELECT itemid AS "itemId", rating, comment FROM kpi_hr_rating WHERE appraisalid = $1`, [id])).rows as { itemId: string; rating: number; comment: string | null }[]
-    : [];
-  const hrDoneAt = mayReadChanges
-    ? ((await poolDb.query(`SELECT hrcompletedat AS "at" FROM kpi_appraisal WHERE id = $1`, [id])).rows[0]?.at as string | null | undefined) ?? null
-    : null;
+  const hrAll = (await poolDb.query(`SELECT itemid AS "itemId", rating, comment FROM kpi_hr_rating WHERE appraisalid = $1`, [id])).rows as { itemId: string; rating: number; comment: string | null }[];
+  const hrDoneAt = ((await poolDb.query(`SELECT hrcompletedat AS "at" FROM kpi_appraisal WHERE id = $1`, [id])).rows[0]?.at as string | null | undefined) ?? null;
+  const hrRows = mayReadChanges ? hrAll : [];
+  // Once HR has completed its review, HR's marks replace the HOD's in the result for everyone.
+  const hrOverride = new Map<string, number>(hrDoneAt ? hrAll.map((r) => [r.itemId, r.rating]) : []);
   const nameOfPart = new Map<string, string>([...meta.lines.map((l) => [l.id, l.name] as [string, string]), ...meta.items.map((i) => [i.id, i.name] as [string, string])]);
   const svpChanges = changeRows.map((c: Record<string, unknown>) => ({
     id: c.id as string, stage: c.stage as Stage, changedBy: c.changedBy as string, changedAt: c.changedAt as string,
@@ -308,12 +308,21 @@ async function buildDetail(a: AppraisalRow, actor: Actor) {
   }));
 
   const hide = hidesOtherRatings(ctx, actor);
-  const rows = scoreRes.rows.map((r) =>
+  let rows = scoreRes.rows.map((r) =>
     hide ? { ...r, reviewerRating: null, reviewerComment: null, reviewerEvidence: null, finalRating: null, finalComment: null } : r
   );
+  // People who may not read HR's column (the staff member, a Solution Manager) see the final mark on each item as the one that counts:
+  // HR's. The HOD, the SVP and the HR report keep the HOD's own mark and get HR's beside it.
+  if (!hide && !mayReadChanges && hrOverride.size > 0) {
+    const have = new Set(rows.filter((r) => r.itemId).map((r) => r.itemId as string));
+    rows = rows.map((r) => (r.itemId && hrOverride.has(r.itemId) ? { ...r, finalRating: hrOverride.get(r.itemId)! } : r));
+    for (const [itemId, rating] of hrOverride) {
+      if (!have.has(itemId)) rows.push({ lineId: null, itemId, selfRating: null, selfComment: null, selfEvidence: null, reviewerRating: null, reviewerComment: null, reviewerEvidence: null, finalRating: rating, finalComment: null });
+    }
+  }
   const cert = meta.certConfig ? certificateScore(certs, meta.certConfig) : { totalPoints: 0, qualified: false, score: 0 };
   const stage: Stage = hide ? "self" : stageForStatus(a.status);
-  const totals = totalsAt(meta, rows, cert.score, stage);
+  const totals = totalsAt(meta, rows, cert.score, stage, hide ? undefined : hrOverride);
 
   const problems: Partial<Record<Stage, string[]>> = { self: stageProblems("self", meta.lines, meta.items, rows) };
   if (!hide) {
@@ -371,6 +380,33 @@ export async function getAppraisalForReport(id: string): Promise<AppraisalDetail
 function managerReason(a: AppraisalRow, session: AuthSession): string {
   const delegated = actsForApprover(ctxOf(a), actorOf(session, a)) && session.staffId !== a.finalApproverId;
   return delegated ? `Edited by ${session.displayName || "manager"}, acting for ${a.finalApproverName}` : `Edited by ${session.role === "HOD" ? "the HOD" : "a Solution Manager"} (${session.displayName || "manager"})`;
+}
+
+/**
+ * HR's marks for the 17 items, but only while the HR review is completed. These replace the HOD's marks in the total.
+ * An open (or reopened) HR review has no effect on the result, so reopening automatically puts the HOD's marks back.
+ */
+async function loadHrOverride(db: Db, appraisalId: string): Promise<Map<string, number>> {
+  const res = await db.query<{ itemId: string; rating: number }>(
+    `SELECT r.itemid AS "itemId", r.rating FROM kpi_hr_rating r JOIN kpi_appraisal a ON a.id = r.appraisalid
+     WHERE r.appraisalid = $1 AND a.hrcompletedat IS NOT NULL`, [appraisalId]);
+  return new Map(res.rows.map((r) => [r.itemId, r.rating]));
+}
+
+/**
+ * Recalculates the stored result of an appraisal that is with HR (Finalised or SentToHR) from the HOD's final marks,
+ * with HR's marks replacing the HOD's when HR's review is completed. Called when HR completes a review or it is reopened.
+ */
+export async function recomputeResultWithHr(db: Db, id: string): Promise<{ oldTotal: number | null; newTotal: number; oldOutcome: string | null; newOutcome: string | null }> {
+  const a = await loadAppraisal(db, id);
+  if (!a) throw new Error("Appraisal not found");
+  const [meta, rows, certs, override] = await Promise.all([loadMeta(db, a), db.query<ScoreRow>(SCORE_SQL, [id]).then((r) => r.rows), loadCerts(db, id), loadHrOverride(db, id)]);
+  const certScore = meta.certConfig ? certificateScore(certs, meta.certConfig).score : 0;
+  const snap = totalsAt(meta, rows, certScore, "final", override);
+  await db.query(
+    `UPDATE kpi_appraisal SET krapoints = $2, valuepoints = $3, bonuspoints = $4, totalpoints = $5, outcome = $6, updatedat = now() WHERE id = $1`,
+    [id, snap.kra, snap.value, snap.bonus, snap.total, snap.outcome]);
+  return { oldTotal: a.totalPoints, newTotal: snap.total, oldOutcome: a.outcome, newOutcome: snap.outcome };
 }
 
 /** A finalised appraisal keeps its points on the row; when the final scores or certificates change, recalculate them. */

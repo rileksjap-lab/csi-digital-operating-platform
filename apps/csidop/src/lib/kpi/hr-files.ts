@@ -161,6 +161,10 @@ export function buildAppraisalPdf(d: AppraisalDetail): Promise<Buffer> {
     row([{ w: fw[0], text: "2" }, { w: fw[1], text: "Individual Assessment - Human Resources" }, { w: fw[2], text: "40%", align: "center" }, { w: fw[3], text: pct(d.totals.value), align: "center" }]);
     row([{ w: fw[0], text: "3" }, { w: fw[1], text: "Extra Assessment" }, { w: fw[2], text: "20%", align: "center" }, { w: fw[3], text: pct(d.totals.bonus), align: "center" }]);
     row([{ w: fw[0] + fw[1], text: "TOTAL", bold: true }, { w: fw[2], text: "120%", bold: true, align: "center" }, { w: fw[3], text: pct(total), bold: true, align: "center" }]);
+    if (d.hr.completedAt) {
+      gap(3);
+      text(`Items 1-17 in this result use HR's marks (HR review completed ${dateLong(d.hr.completedAt)}); they replace the HOD's marks, which are still shown in the HOD column above.`, { size: 8, color: GREY });
+    }
 
     // ── Sections 1 and 2: each item with its scale, descriptions and comments ─
     const itemSection = (heads: string, items: typeof d.items) => {
@@ -203,7 +207,7 @@ export function buildAppraisalPdf(d: AppraisalDetail): Promise<Buffer> {
           }
         }
         gap(3);
-        text(`Self: ${s?.selfRating ?? "-"}    Superior: ${s?.reviewerRating ?? "-"}    Final: ${score ?? "-"}${hasHr ? `    HR: ${hrRatingOf.get(i.id) ?? "-"}` : ""}`, { size: 8, color: GREY });
+        text(`Self: ${s?.selfRating ?? "-"}    Superior: ${s?.reviewerRating ?? "-"}    ${d.hr.completedAt ? "HOD" : "Final"}: ${score ?? "-"}${hasHr ? `    HR${d.hr.completedAt ? " (used in the result)" : ""}: ${hrRatingOf.get(i.id) ?? "-"}` : ""}`, { size: 8, color: GREY });
         const comments = [
           s?.reviewerComment && `Superior: ${s.reviewerComment}`,
           s?.finalComment && `HOD: ${s.finalComment}`,
