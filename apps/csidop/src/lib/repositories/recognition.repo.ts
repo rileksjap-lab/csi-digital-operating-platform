@@ -245,6 +245,13 @@ export async function getRecognition(
       monthRank: at(monthBoard), yearRank: at(yearBoard),
       breakdown: mine.breakdown, badges: mine.badges,
     },
+    // The live rules, for the "How points are counted" panel. Every staff member may read them (they are not secret
+    // and staff are entitled to know how they are scored), so this is separate from the HOD-only setup endpoint.
+    howItWorks: {
+      rules: rules.filter((r) => r.active && r.points > 0).map((r) => ({ code: r.code, label: r.label, description: r.description, points: r.points, monthlyCap: r.monthlyCap })),
+      badges: badges.filter((b) => b.active && rules.some((r) => r.active && r.code === b.ruleCode)).map((b) => ({ code: b.code, name: b.name, emoji: b.emoji, description: b.description, scope: b.scope })),
+      startsFrom: setting.startsFrom, liveSince: setting.liveSince, topN: setting.topN,
+    },
     topMonth: top(monthBoard),
     topYear: top(yearBoard),
     // The full ranking and a person picker are for the HOD and SVP only.
