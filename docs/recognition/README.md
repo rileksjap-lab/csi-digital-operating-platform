@@ -18,7 +18,7 @@ Menu: **Recognition**. Recognition only: it never changes KPI appraisal marks.
 | Work order closed | 10 | none | Assigned person; closing date = latest "Approved" decision (same as the KPI dashboard) |
 | Closed on or before the due date | 5 | none | Bonus on top; needs a due date |
 | Task completed | 2 | 20 | Active tasks with a completed date, on work orders that are not cancelled |
-| Effort logged on time | 1 per day | 22 | A day with hours logged within 3 days of the work (habit, not hours) |
+| Effort logged | 1 per day | 22 | A day with hours logged. Days before Recognition went live count however late they were entered; from the live date the effort must be logged within 3 days (habit, not hours) |
 | Evidence uploaded | 2 | 20 | Not removed |
 | Discussion reply | 1 | 10 | Work order discussion |
 | Certification earned | 20 | none | Status Verified, issue date in the month |
@@ -28,6 +28,11 @@ Menu: **Recognition**. Recognition only: it never changes KPI appraisal marks.
 | Tender won | 15 | none | Tender work order recorded as Won |
 
 The monthly maximum stops points being farmed (for example splitting one task into ten).
+
+## Start date and live date
+
+- **Count events from** (Setup): events before this date earn nothing. The HOD can pick any date, for example 1 Jul 2026 to include the whole KPI H2 season. Empty = from 1 January of each year. Because points are derived, changing it recalculates everything at once, so try a few dates in the HOD preview before switching on.
+- **Live date** is set automatically the first time the HOD switches Recognition on and never moves afterwards. It only affects the effort rule (above). Before it is set (preview), today counts as the live date.
 
 ## Badges
 

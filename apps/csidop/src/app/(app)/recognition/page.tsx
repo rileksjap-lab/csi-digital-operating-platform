@@ -24,7 +24,7 @@ interface Data {
   people?: { staffId: string; name: string }[];
 }
 interface Config {
-  setting: { enabled: boolean; topN: number; startsFrom: string | null };
+  setting: { enabled: boolean; topN: number; startsFrom: string | null; liveSince: string | null };
   canEdit: boolean;
   rules: { code: string; label: string; description: string; points: number; monthlyCap: number | null; active: boolean }[];
   badges: { code: string; name: string; description: string; emoji: string; ruleCode: string; threshold: number; scope: "month" | "year"; active: boolean }[];
@@ -314,6 +314,11 @@ function Setup({ onChanged }: { onChanged: () => void }) {
             <span className="text-xs text-gray-500">Empty = from 1 January of each year. Use 1 Jan 2027 for a fresh start.</span>
           </label>
         </div>
+        <p className="mt-3 text-xs text-gray-500">
+          {data.setting.liveSince
+            ? `Recognition went live on ${data.setting.liveSince}. Effort on days before that counts however late it was entered; from that day on it must be logged within 3 days.`
+            : "Until you switch Recognition on, effort counts on any day it was logged. From the day you switch it on, effort must be logged within 3 days of the work."}
+        </p>
       </section>
 
       <section className={`${card} overflow-x-auto`}>
