@@ -1,0 +1,55 @@
+# Recognition (points, badges, leaderboard)
+
+Menu: **Recognition**. Recognition only: it never changes KPI appraisal marks.
+
+## How it works
+
+- **Points are not stored.** They are worked out each time from the real records, so nobody can edit them, nothing needs a nightly job, and a change of rules applies straight away.
+- **Monthly leaderboard plus a running total for the year.** The year is the sum of the capped months.
+- **Everyone in CSI sees the same board:** the top N (default 5, people with equal points share a rank) and their own breakdown. Only people with points are listed.
+- **The HOD and SVP are not ranked.** They set the rules and can see the full ranking and anyone's breakdown.
+- **Switched OFF until the HOD turns it on** (Recognition > Setup > "Recognition is on").
+- Dates are Malaysia time (`Asia/Kuala_Lumpur`). Work orders that closed at 00:30 on the 1st count in the new month.
+
+## What earns points (starting values, all editable in Setup)
+
+| Event | Points | Monthly max | Where it comes from |
+|---|---|---|---|
+| Work order closed | 10 | none | Assigned person; closing date = latest "Approved" decision (same as the KPI dashboard) |
+| Closed on or before the due date | 5 | none | Bonus on top; needs a due date |
+| Task completed | 2 | 20 | Active tasks with a completed date, on work orders that are not cancelled |
+| Effort logged on time | 1 per day | 22 | A day with hours logged within 3 days of the work (habit, not hours) |
+| Evidence uploaded | 2 | 20 | Not removed |
+| Discussion reply | 1 | 10 | Work order discussion |
+| Certification earned | 20 | none | Status Verified, issue date in the month |
+| Training completed | 10 | none | Training plan item marked Completed |
+| Skill self-assessment confirmed | 5 | none | Reviewed and confirmed |
+| IT knowledge quiz taken | 5 | none | Quarterly quiz attempt |
+| Tender won | 15 | none | Tender work order recorded as Won |
+
+The monthly maximum stops points being farmed (for example splitting one task into ten).
+
+## Badges
+
+Earned from the **real count** of events (not the capped points), within one month or the year. Starting set: Closer, Always on time, Steady logger, Evidence champion, Team player, Certified, Lifelong learner, Deal maker. The HOD can switch each off and change the number needed.
+
+## Before switching on
+
+1. Open Recognition > Setup and read the rules.
+2. Decide "Count events from". Leave empty to count from 1 January, or use **1 Jan 2027** for a fresh start.
+3. Check the numbers on the Results tab with a person picked, then tick **Recognition is on** and Save.
+
+Every change to a rule, badge or setting is written to the audit log.
+
+## Staff message (copy and send)
+
+> Recognition is now in CSIDOP (menu: Recognition). You earn points automatically from your normal work: closing work orders (extra for on time), logging effort daily, uploading evidence, certifications, training and more. There is a monthly top 5 and a yearly total, plus badges. Nothing to submit and nothing to claim. It does not affect your KPI appraisal marks.
+
+## Not in phase 1
+
+Manual kudos from the HOD, team challenges, badge notifications, rewards.
+
+## Checks
+
+- `node scripts/recognition/scoring.acceptance.ts` (caps, badges, ties, switched-off rules).
+- Migration: `059_recognition.sql` (3 tables: setting, rule, badge; no per-person data).
