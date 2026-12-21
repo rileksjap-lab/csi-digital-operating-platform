@@ -145,6 +145,9 @@ export default function HrReviewFormPage() {
       {locked && (
         <div className="rounded border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
           Completed{d.completedBy ? ` by ${d.completedBy}` : ""}{d.completedAt ? ` on ${new Date(d.completedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : ""}. Your marks are now the ones used in the result (total {num(d.totals.current)} / 120). It is locked. If something must change, ask the HOD to reopen it.
+          <div className="mt-2">
+            <a href={`/api/kpi/hr-review/${id}/pdf`} className="inline-block rounded bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700">Download PDF form (print)</a>
+          </div>
         </div>
       )}
       <p className="rounded border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">

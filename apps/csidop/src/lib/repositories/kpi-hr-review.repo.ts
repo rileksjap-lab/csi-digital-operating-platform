@@ -4,6 +4,7 @@ import type { AuthSession } from "@/lib/types/api";
 import { ratingAt } from "@/lib/kpi/workflow";
 import { componentPoints, DEFAULT_COMPONENT_MAX, type ComponentMax } from "@/lib/kpi/scoring";
 import { getAppraisalForReport, recomputeResultWithHr, type Fail, type Result } from "@/lib/repositories/kpi-appraisal.repo";
+import { appraisalFileName, buildAppraisalPdf } from "@/lib/kpi/hr-files";
 
 // HR fills in its own column of the KPI appraisal (the 17 items) inside CSIDOP.
 // HR sees the appraisals the HOD has sent to HR, rates every item, and presses
@@ -260,4 +261,13 @@ export async function reopenHrReview(id: string, session: AuthSession, reason: s
   } finally {
     client.release();
   }
+}
+
+/** The printable form for HR. Same file as the one emailed to HR; available once HR has completed its review. */
+export async function getHrReviewPdf(id: string, session: AuthSession): Promise<Result<{ pdf: Buffer; filename: string }>> {
+  if (!isHr(session)) return fail(403, "Only HR can download this form");
+  const d = await getAppraisalForReport(id);
+  if (!d || !d.submittedAt.sentToHr) return fail(404, "Appraisal not found");
+  if (!d.hr.completedAt) return fail(409, "Complete the HR review first. The printable form is available once HR's marks are final.");
+  return done({ pdf: await buildAppraisalPdf(d), filename: appraisalFileName(d) });
 }
