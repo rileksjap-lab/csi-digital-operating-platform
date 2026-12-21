@@ -16,9 +16,13 @@ HR's marks are **separate marks**. They are shown beside the HOD's on the PDF fo
 
 | Who | What they see |
 |---|---|
-| HR | Only KPI HR Review (list and form). Everything else is refused by the server, not just hidden. |
+| HR | KPI HR Review (list and form) and Recognition (read only). Everything else is refused by the server, not just hidden. |
 | HOD / SVP | In **HR report**: a new "HR review" column (Waiting / In progress / Completed with HR's points) and **Reopen for HR**. The PDF form (download or resend) has the HR column filled in. |
 | The staff member | Nothing of HR's marks. |
+
+## Recognition for HR
+
+HR also has **Recognition** in its menu, **read only**: the top of the monthly and yearly leaderboard of the department that has Recognition switched on (the same view a staff member gets), the "How points are counted" panel and the badges. HR is not ranked, cannot open anyone's breakdown or the full list, and cannot open Recognition setup. If nobody has switched Recognition on yet, HR sees "not switched on yet".
 
 ## Setting up the HR accounts (no username or password)
 

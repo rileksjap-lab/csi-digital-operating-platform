@@ -47,9 +47,9 @@ export default function Sidebar({ mobileOpen, onClose }: SidebarProps) {
   const pathname = usePathname();
   const user = useAuthStore((s) => s.user);
 
-  // HR only fills in its column of the KPI appraisal, so that is the only thing in its menu.
+  // HR fills in its column of the KPI appraisal and can read Recognition, so those are the only things in its menu.
   const items = user?.role === "HR"
-    ? [HR_ITEM]
+    ? [HR_ITEM, ...NAV_ITEMS.filter((i) => i.href === "/recognition")]
     : user?.systemConfigFlag
       ? [...NAV_ITEMS, ADMIN_ITEM]
       : NAV_ITEMS;

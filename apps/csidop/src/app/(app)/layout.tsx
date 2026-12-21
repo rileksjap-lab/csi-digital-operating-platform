@@ -27,9 +27,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       });
   }, [setUser, router]);
 
-  // The HR role only has the KPI HR review: send it there from anywhere else (the server refuses everything else too).
+  // The HR role only has the KPI HR review and Recognition: send it to the HR review from anywhere else (the server refuses everything else too).
   const isHr = user?.role === "HR";
-  const onHrPage = pathname.startsWith("/kpi/hr-review");
+  const onHrPage = pathname.startsWith("/kpi/hr-review") || pathname.startsWith("/recognition");
   useEffect(() => {
     if (isHr && !onHrPage) router.replace("/kpi/hr-review");
   }, [isHr, onHrPage, router]);

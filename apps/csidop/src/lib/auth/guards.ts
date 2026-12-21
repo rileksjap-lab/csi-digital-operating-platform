@@ -30,14 +30,19 @@ export async function requireAuth(request: NextRequest): Promise<AuthSession> {
   // The HR role is deliberately narrow: HR fills in its column of the KPI appraisal and nothing else.
   // Every API route starts here, so this one check keeps HR out of everything else, whatever role
   // mapping or department scope a route applies afterwards.
-  if (session.role === "HR" && !HR_ALLOWED_PREFIXES.some((p) => request.nextUrl.pathname.startsWith(p))) {
-    throw forbidden("The HR role can only use the KPI HR review");
+  if (session.role === "HR") {
+    const path = request.nextUrl.pathname;
+    if (!HR_ALLOWED_PREFIXES.some((p) => path.startsWith(p)) && !HR_ALLOWED_EXACT.includes(path)) {
+      throw forbidden("The HR role can only use the KPI HR review and Recognition");
+    }
   }
 
   return session;
 }
 
 const HR_ALLOWED_PREFIXES = ["/api/kpi/hr-review"];
+// Recognition is read-only for HR: the results endpoint only, never its setup (/api/recognition/config).
+const HR_ALLOWED_EXACT = ["/api/recognition"];
 
 /**
  * Like requireAuth, for the KPI module. Some people hold a higher system role
