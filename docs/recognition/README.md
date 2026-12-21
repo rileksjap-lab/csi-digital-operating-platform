@@ -25,9 +25,14 @@ Menu: **Recognition**. Recognition only: it never changes KPI appraisal marks.
 | Training completed | 10 | none | Training plan item marked Completed |
 | Skill self-assessment confirmed | 5 | none | Reviewed and confirmed |
 | IT knowledge quiz taken | 5 | none | Quarterly quiz attempt |
+| Tender bid taken part in | 5 | none | Owner of a closed "Tender / RFP" work order (same as the Tender OO leaderboard), counted in the month it closed, won or not. On top of "work order closed" |
 | Tender won | 15 | none | Tender work order recorded as Won |
 
 The monthly maximum stops points being farmed (for example splitting one task into ten).
+
+## "How points are counted" button
+
+Every staff member sees a button **How points are counted** at the top of the Recognition page. It opens a plain-language explanation: what earns points, the monthly limits, how month and year scores are worked out, the leaderboard rules, the badges and what does not count. The numbers are read from the live Setup (never typed text), so if the HOD changes a rule the explanation changes with it. It is shown whenever Recognition is switched on, so staff can check any number (together with the "How the points were earned" table) for due diligence.
 
 ## Start date and live date
 

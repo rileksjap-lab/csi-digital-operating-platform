@@ -10,8 +10,16 @@ const MEDAL: Record<number, string> = { 1: "🥇", 2: "🥈", 3: "🥉" };
 interface Line { code: string; label: string; points: number; monthlyCap: number | null; monthCount: number; monthPoints: number; monthCapped: boolean; yearCount: number; yearPoints: number }
 interface BadgeP { code: string; name: string; description: string; emoji: string; scope: "month" | "year"; count: number; threshold: number; earned: boolean; times: number }
 interface Entry { rank: number; staffId: string; name: string; points: number; badges: number; isMe: boolean }
+interface HowItWorks {
+  rules: { code: string; label: string; description: string; points: number; monthlyCap: number | null }[];
+  badges: { code: string; name: string; emoji: string; description: string; scope: "month" | "year" }[];
+  startsFrom: string | null;
+  liveSince: string | null;
+  topN: number;
+}
 interface Data {
   enabled: boolean;
+  howItWorks?: HowItWorks;
   canSetup: boolean;
   period: { year: number; month: number; startsFrom?: string | null };
   topN?: number;
@@ -37,6 +45,7 @@ export default function RecognitionPage() {
   const [current, setCurrent] = useState<{ year: number; month: number } | null>(null);
   const [viewing, setViewing] = useState<string>("");
   const [tab, setTab] = useState<"mine" | "setup">("mine");
+  const [showHow, setShowHow] = useState(false);
 
   const key = `/api/recognition${period ? `?year=${period.year}&month=${period.month}` : ""}${viewing ? `${period ? "&" : "?"}staffId=${viewing}` : ""}`;
   const { data, error } = useSWR<Data>(key, apiFetcher, { keepPreviousData: true });
@@ -64,10 +73,18 @@ export default function RecognitionPage() {
           <p className="text-sm text-gray-500">Points, badges and a monthly leaderboard. Recognition only: it does not change KPI appraisal marks.</p>
         </div>
         {tab === "mine" && (data.enabled || isManager) && (
-          <div className="flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-1 py-1">
-            <button onClick={() => shift(-1)} className="rounded px-3 py-1 text-sm text-gray-600 hover:bg-gray-100" aria-label="Previous month">‹</button>
-            <span className="min-w-[8.5rem] text-center text-sm font-medium text-gray-800">{MONTHS[period.month - 1]} {period.year}</span>
-            <button onClick={() => shift(1)} disabled={atCurrent} className="rounded px-3 py-1 text-sm text-gray-600 hover:bg-gray-100 disabled:opacity-30" aria-label="Next month">›</button>
+          <div className="flex flex-wrap items-center gap-2">
+            {data.howItWorks && (
+              <button onClick={() => setShowHow(true)} className="flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">
+                <svg className="h-4 w-4 text-primary-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                How points are counted
+              </button>
+            )}
+            <div className="flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-1 py-1">
+              <button onClick={() => shift(-1)} className="rounded px-3 py-1 text-sm text-gray-600 hover:bg-gray-100" aria-label="Previous month">‹</button>
+              <span className="min-w-[8.5rem] text-center text-sm font-medium text-gray-800">{MONTHS[period.month - 1]} {period.year}</span>
+              <button onClick={() => shift(1)} disabled={atCurrent} className="rounded px-3 py-1 text-sm text-gray-600 hover:bg-gray-100 disabled:opacity-30" aria-label="Next month">›</button>
+            </div>
           </div>
         )}
       </div>
@@ -94,6 +111,122 @@ export default function RecognitionPage() {
       {tab === "setup" && isManager ? <Setup onChanged={() => void 0} /> : data.enabled || isManager ? (
         <Results data={data} period={period} isManager={isManager} viewing={viewing} setViewing={setViewing} />
       ) : null}
+
+      {showHow && data.howItWorks && <HowPointsWork info={data.howItWorks} onClose={() => setShowHow(false)} />}
+    </div>
+  );
+}
+
+const fmtDate = (iso: string) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${d} ${MONTHS[m - 1].slice(0, 3)} ${y}`;
+};
+
+// The rules in plain words, built from the live settings so it can never disagree with how points are really counted.
+function HowPointsWork({ info, onClose }: { info: HowItWorks; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const hasEffort = info.rules.some((r) => r.code === "effort_day");
+  const h = "mt-5 text-sm font-semibold text-gray-800";
+  const li = "mt-1.5 text-sm text-gray-700";
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 sm:p-8" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label="How points are counted" onClick={(e) => e.stopPropagation()} className="w-full max-w-3xl rounded-xl bg-white shadow-xl">
+        <div className="flex items-start justify-between gap-4 border-b border-gray-100 px-6 py-4">
+          <div>
+            <h2 className="text-lg font-semibold text-gray-800">How points are counted</h2>
+            <p className="text-sm text-gray-500">The same rules apply to everyone. These numbers are the live settings.</p>
+          </div>
+          <button onClick={onClose} className="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600" aria-label="Close">
+            <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+          </button>
+        </div>
+
+        <div className="px-6 pb-6 pt-2">
+          <h3 className={h}>The basics</h3>
+          <ul className="list-disc pl-5">
+            <li className={li}>Points come <strong>automatically from your real work</strong> in CSIDOP. There is nothing to claim or submit.</li>
+            <li className={li}>Recognition is for recognition only. It does <strong>not change your KPI appraisal marks</strong>.</li>
+            <li className={li}>Points are worked out again from the records every time you open this page. Nobody can add or change points by hand.</li>
+          </ul>
+
+          <h3 className={h}>What earns points</h3>
+          <div className="mt-2 overflow-x-auto rounded-lg border border-gray-200">
+            <table className="w-full min-w-[520px] text-sm">
+              <thead><tr className="border-b border-gray-100 bg-gray-50 text-left text-xs text-gray-500">
+                <th className="px-3 py-2">What</th><th className="px-2 py-2 text-right">Points</th><th className="px-2 py-2 text-right">Most a month</th><th className="px-3 py-2">How it is counted</th>
+              </tr></thead>
+              <tbody>
+                {info.rules.map((r) => (
+                  <tr key={r.code} className="border-b border-gray-50 align-top last:border-0">
+                    <td className="px-3 py-2 font-medium text-gray-800">{r.label}</td>
+                    <td className="px-2 py-2 text-right font-semibold text-gray-800">{r.points}</td>
+                    <td className="px-2 py-2 text-right text-gray-600">{r.monthlyCap === null ? "no limit" : r.monthlyCap}</td>
+                    <td className="px-3 py-2 text-xs text-gray-600">{r.description}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <h3 className={h}>How the total is worked out</h3>
+          <ul className="list-disc pl-5">
+            <li className={li}><strong>Most a month:</strong> an item stops earning points once it reaches its limit for the month. This stops points being collected by splitting one piece of work into many.</li>
+            <li className={li}><strong>Month score</strong> = all your points from that month, after the limits. <strong>Year score</strong> = the total of your month scores.</li>
+            <li className={li}>
+              <strong>Which events count:</strong> {info.startsFrom ? `only events from ${fmtDate(info.startsFrom)} onwards.` : "events from 1 January of the year."} Dates use Malaysia time.
+            </li>
+            {hasEffort && (
+              <li className={li}>
+                <strong>Effort:</strong> one point for each day you logged effort.
+                {info.liveSince
+                  ? ` Days before ${fmtDate(info.liveSince)} count however late they were entered. From ${fmtDate(info.liveSince)}, effort must be logged within 3 days of the work.`
+                  : " Effort must be logged within 3 days of the work."}
+              </li>
+            )}
+            <li className={li}><strong>On-time bonus:</strong> only for a work order that has a due date. It must be closed on or before that date.</li>
+          </ul>
+
+          <h3 className={h}>The leaderboard</h3>
+          <ul className="list-disc pl-5">
+            <li className={li}>Everyone in CSI sees the top {info.topN}. People with equal points share the same rank. Only people who have points are listed.</li>
+            <li className={li}>You always see your own points and rank in the boxes at the top of the page.</li>
+            <li className={li}>The HOD and SVP are not ranked. Staff who are no longer active are not included.</li>
+          </ul>
+
+          {info.badges.length > 0 && (
+            <>
+              <h3 className={h}>Badges</h3>
+              <p className={li}>Badges use the <strong>real number of events</strong>, not the capped points, so a monthly limit never stops you earning one.</p>
+              <ul className="mt-1 grid gap-x-6 gap-y-1 sm:grid-cols-2">
+                {info.badges.map((b) => (
+                  <li key={b.code} className="text-sm text-gray-700"><span className="mr-1">{b.emoji}</span><strong>{b.name}</strong>: {b.description} <span className="text-xs text-gray-500">({b.scope === "month" ? "per month" : "per year"})</span></li>
+                ))}
+              </ul>
+            </>
+          )}
+
+          <h3 className={h}>What does not count</h3>
+          <ul className="list-disc pl-5">
+            <li className={li}>Work orders that are still open or were cancelled.</li>
+            <li className={li}>Evidence that was removed, and certifications that are not verified.</li>
+            <li className={li}>Work assigned to someone else.</li>
+            <li className={li}>Anything before the start date above.</li>
+          </ul>
+
+          <h3 className={h}>If a number looks wrong</h3>
+          <p className={li}>Open the table <strong>&quot;How the points were earned&quot;</strong> on this page. It shows how many events each line counted for you, month by month. If it does not match your own records, tell the HOD which work order or date, and it will be checked.</p>
+        </div>
+
+        <div className="flex justify-end border-t border-gray-100 px-6 py-3">
+          <button onClick={onClose} className="rounded bg-primary-600 px-5 py-2 text-sm font-medium text-white hover:bg-primary-700">Close</button>
+        </div>
+      </div>
     </div>
   );
 }
