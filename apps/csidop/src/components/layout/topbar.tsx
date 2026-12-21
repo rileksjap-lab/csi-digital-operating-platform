@@ -51,7 +51,7 @@ export default function Topbar({ onMenuToggle }: TopbarProps) {
         </h2>
       </div>
       <div className="flex items-center gap-2 lg:gap-3">
-        <NotificationBell />
+        {user?.role !== "HR" && <NotificationBell />}
         <div className="hidden sm:block h-5 w-px bg-gray-200" />
         <span className="hidden sm:inline rounded-md bg-navy-50 px-2 py-0.5 text-[10px] font-semibold text-navy-600 uppercase tracking-wide">
           {user.deptCode}

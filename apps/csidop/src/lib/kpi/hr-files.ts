@@ -112,6 +112,14 @@ export function buildAppraisalPdf(d: AppraisalDetail): Promise<Buffer> {
     const value = d.items.filter((i) => i.section === "Value");
     const bonus = d.items.filter((i) => i.section === "Bonus");
     const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+    // HR's own column, filled in by HR inside CSIDOP. Blank until HR has rated (for example in the email sent to HR).
+    const hrRatingOf = new Map(d.hr.ratings.map((r) => [r.itemId, r.rating]));
+    const hrCommentOf = new Map(d.hr.ratings.filter((r) => r.comment).map((r) => [r.itemId, r.comment as string]));
+    const hasHr = hrRatingOf.size > 0;
+    const hrContrib = (i: (typeof d.items)[number]) => { const r = hrRatingOf.get(i.id); return r === undefined ? 0 : i.weight * (r / i.scaleMax); };
+    const hrCell = (i: (typeof d.items)[number]) => (hrRatingOf.has(i.id) ? pct(hrContrib(i)) : "");
+    const hrValuePct = sum(value.map(hrContrib));
+    const hrBonusPct = sum(bonus.map(hrContrib));
     const valuePct = sum(value.map(contrib));
     const bonusPct = sum(bonus.map(contrib));
     const total = d.totals.total;
@@ -138,13 +146,13 @@ export function buildAppraisalPdf(d: AppraisalDetail): Promise<Buffer> {
     const cols = [30, 255, 70, 80, 80];
     row([{ w: cols[0], text: "Items" }, { w: cols[1], text: "Performance Evaluation" }, { w: cols[2], text: "Weightage", align: "center" }, { w: cols[3], text: "HOD", align: "center" }, { w: cols[4], text: "HR", align: "center" }], { header: true });
     const itemRow = (i: (typeof d.items)[number]) =>
-      row([{ w: cols[0], text: String(i.itemNo) }, { w: cols[1], text: i.name }, { w: cols[2], text: `${i.weight}%`, align: "center" }, { w: cols[3], text: pct(contrib(i)), align: "center" }, { w: cols[4], text: "" }]);
+      row([{ w: cols[0], text: String(i.itemNo) }, { w: cols[1], text: i.name }, { w: cols[2], text: `${i.weight}%`, align: "center" }, { w: cols[3], text: pct(contrib(i)), align: "center" }, { w: cols[4], text: hrCell(i), align: "center" }]);
     value.forEach(itemRow);
-    row([{ w: cols[0] + cols[1], text: "Total", bold: true }, { w: cols[2], text: `${sum(value.map((i) => i.weight))}%`, bold: true, align: "center" }, { w: cols[3], text: pct(valuePct), bold: true, align: "center" }, { w: cols[4], text: "" }]);
+    row([{ w: cols[0] + cols[1], text: "Total", bold: true }, { w: cols[2], text: `${sum(value.map((i) => i.weight))}%`, bold: true, align: "center" }, { w: cols[3], text: pct(valuePct), bold: true, align: "center" }, { w: cols[4], text: hasHr ? pct(hrValuePct) : "", bold: true, align: "center" }]);
     row([{ w: W, text: "Bonus Marks", bold: true, fill: SHADE }]);
     bonus.forEach(itemRow);
-    row([{ w: cols[0] + cols[1], text: "TOTAL", bold: true }, { w: cols[2], text: `${sum(bonus.map((i) => i.weight))}%`, bold: true, align: "center" }, { w: cols[3], text: pct(bonusPct), bold: true, align: "center" }, { w: cols[4], text: "" }]);
-    row([{ w: cols[0] + cols[1], text: "", bold: true }, { w: cols[2], text: `${sum(d.items.map((i) => i.weight))}%`, bold: true, align: "center" }, { w: cols[3], text: pct(valuePct + bonusPct), bold: true, align: "center" }, { w: cols[4], text: "" }]);
+    row([{ w: cols[0] + cols[1], text: "TOTAL", bold: true }, { w: cols[2], text: `${sum(bonus.map((i) => i.weight))}%`, bold: true, align: "center" }, { w: cols[3], text: pct(bonusPct), bold: true, align: "center" }, { w: cols[4], text: hasHr ? pct(hrBonusPct) : "", bold: true, align: "center" }]);
+    row([{ w: cols[0] + cols[1], text: "", bold: true }, { w: cols[2], text: `${sum(d.items.map((i) => i.weight))}%`, bold: true, align: "center" }, { w: cols[3], text: pct(valuePct + bonusPct), bold: true, align: "center" }, { w: cols[4], text: hasHr ? pct(hrValuePct + hrBonusPct) : "", bold: true, align: "center" }]);
 
     heading("FINAL WEIGHTAGE");
     const fw = [30, 305, 90, 90];
@@ -153,6 +161,10 @@ export function buildAppraisalPdf(d: AppraisalDetail): Promise<Buffer> {
     row([{ w: fw[0], text: "2" }, { w: fw[1], text: "Individual Assessment - Human Resources" }, { w: fw[2], text: "40%", align: "center" }, { w: fw[3], text: pct(d.totals.value), align: "center" }]);
     row([{ w: fw[0], text: "3" }, { w: fw[1], text: "Extra Assessment" }, { w: fw[2], text: "20%", align: "center" }, { w: fw[3], text: pct(d.totals.bonus), align: "center" }]);
     row([{ w: fw[0] + fw[1], text: "TOTAL", bold: true }, { w: fw[2], text: "120%", bold: true, align: "center" }, { w: fw[3], text: pct(total), bold: true, align: "center" }]);
+    if (d.hr.completedAt) {
+      gap(3);
+      text(`Items 1-17 in this result use HR's marks (HR review completed ${dateLong(d.hr.completedAt)}); they replace the HOD's marks, which are still shown in the HOD column above.`, { size: 8, color: GREY });
+    }
 
     // ── Sections 1 and 2: each item with its scale, descriptions and comments ─
     const itemSection = (heads: string, items: typeof d.items) => {
@@ -164,7 +176,7 @@ export function buildAppraisalPdf(d: AppraisalDetail): Promise<Buffer> {
         const s = byItem.get(i.id);
         const score = itemScore(i);
         const keysForHeight = Object.keys(i.bands);
-        const commentText = [s?.reviewerComment, s?.finalComment, s?.selfComment].filter(Boolean).join("\n");
+        const commentText = [s?.reviewerComment, s?.finalComment, s?.selfComment, hrCommentOf.get(i.id)].filter(Boolean).join("\n");
         const blockH =
           18 + (i.description ? hOf(i.description, W, 8) : 0) + 30 +
           (i.inputMode === "Certificates" ? 40 + Math.max(d.certs.length, 1) * 15 + 30 : keysForHeight.reduce((n, k) => n + Math.max(hOf(i.bands[k], W - 61, 8) + 6, 14), 14)) +
@@ -195,11 +207,12 @@ export function buildAppraisalPdf(d: AppraisalDetail): Promise<Buffer> {
           }
         }
         gap(3);
-        text(`Self: ${s?.selfRating ?? "-"}    Superior: ${s?.reviewerRating ?? "-"}    Final: ${score ?? "-"}`, { size: 8, color: GREY });
+        text(`Self: ${s?.selfRating ?? "-"}    Superior: ${s?.reviewerRating ?? "-"}    ${d.hr.completedAt ? "HOD" : "Final"}: ${score ?? "-"}${hasHr ? `    HR${d.hr.completedAt ? " (used in the result)" : ""}: ${hrRatingOf.get(i.id) ?? "-"}` : ""}`, { size: 8, color: GREY });
         const comments = [
           s?.reviewerComment && `Superior: ${s.reviewerComment}`,
           s?.finalComment && `HOD: ${s.finalComment}`,
           s?.selfComment && `Employee: ${s.selfComment}`,
+          hrCommentOf.get(i.id) && `HR: ${hrCommentOf.get(i.id)}`,
         ].filter(Boolean) as string[];
         text("Comments:", { size: 9, bold: true });
         text(comments.length ? comments.join("\n") : " ", { size: 9 });

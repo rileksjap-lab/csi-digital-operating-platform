@@ -27,7 +27,14 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       });
   }, [setUser, router]);
 
-  if (isLoading) {
+  // The HR role only has the KPI HR review and Recognition: send it to the HR review from anywhere else (the server refuses everything else too).
+  const isHr = user?.role === "HR";
+  const onHrPage = pathname.startsWith("/kpi/hr-review") || pathname.startsWith("/recognition");
+  useEffect(() => {
+    if (isHr && !onHrPage) router.replace("/kpi/hr-review");
+  }, [isHr, onHrPage, router]);
+
+  if (isLoading || (isHr && !onHrPage)) {
     return (
       <div className="flex h-screen items-center justify-center bg-navy-900">
         <div className="flex flex-col items-center gap-3">

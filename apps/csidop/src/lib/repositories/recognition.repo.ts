@@ -189,7 +189,17 @@ export async function getRecognition(
   const month = input.month ?? now.month;
   const manager = isManager(session);
 
-  const setting = await loadSetting(session.departmentId);
+  // HR may read Recognition (view only, like a staff member who is not ranked). HR sits in another department, so it
+  // reads the department that has Recognition switched on instead of its own.
+  let deptId = session.departmentId;
+  if (session.role === "HR") {
+    const on = await query<{ deptid: string }>(
+      `SELECT rs.deptid FROM recognition_setting rs JOIN department d ON d.id = rs.deptid WHERE rs.enabled ORDER BY d.deptcode LIMIT 1`);
+    if (!on.rows[0]) return done({ enabled: false, period: { year, month }, canSetup: false });
+    deptId = on.rows[0].deptid;
+  }
+
+  const setting = await loadSetting(deptId);
   // Switched off: staff see nothing. The HOD and SVP can still look, to check the rules before switching on.
   if (!setting.enabled && !manager) return done({ enabled: false, period: { year, month }, canSetup: false });
 
@@ -199,7 +209,7 @@ export async function getRecognition(
       `SELECT s.id, s.name, r.rolename AS "roleName"
        FROM staff s JOIN role r ON r.id = s.roleid
        WHERE s.deptid = $1 AND s.status = 'Active' AND r.rolecode NOT IN ('HOD', 'SVP')
-       ORDER BY s.name`, [session.departmentId]).then((r) => r.rows),
+       ORDER BY s.name`, [deptId]).then((r) => r.rows),
   ]);
   const rules = ruleRows.map(toRule);
   const badges = badgeRows.map(toBadge);
@@ -208,7 +218,7 @@ export async function getRecognition(
   const yearStart = `${year}-01-01`;
   const from = setting.startsFrom && setting.startsFrom > yearStart ? setting.startsFrom : yearStart;
   const liveFrom = setting.liveSince ?? todayKl();
-  const counts = await loadCounts(session.departmentId, from, `${year + 1}-01-01`, liveFrom, new Set(rules.filter((r) => r.active).map((r) => r.code)));
+  const counts = await loadCounts(deptId, from, `${year + 1}-01-01`, liveFrom, new Set(rules.filter((r) => r.active).map((r) => r.code)));
 
   const scores = new Map<string, PersonScore>(people.map((p) => [p.id, scorePerson(rules, badges, counts, p.id, month)]));
   const nameOf = new Map(people.map((p) => [p.id, p.name]));

@@ -5,6 +5,7 @@ import { STATUS_LABEL, type AppraisalStatus } from "@/lib/kpi/workflow";
 import { sendHrReportEmail } from "@/lib/email/hr-report";
 import { appraisalFileName, buildAppraisalPdf, buildSummaryCsv, type SummaryRow } from "@/lib/kpi/hr-files";
 import { getAppraisalForReport, type Fail, type Result } from "@/lib/repositories/kpi-appraisal.repo";
+import { loadHrProgress } from "@/lib/repositories/kpi-hr-review.repo";
 
 // The HR report: who is ready, who is not, and the one action that emails the
 // final results to HR. Only the HOD and the SVP use this, and either of them
@@ -17,6 +18,9 @@ interface Row {
   reviewerName: string; finalApproverName: string; status: AppraisalStatus;
   kra: number | null; value: number | null; bonus: number | null; total: number | null;
   outcome: string | null; finalisedAt: string | null; sentToHrAt: string | null;
+  hrCompletedAt: string | null;
+  // HR's own column (filled in by HR in CSIDOP). Not part of the total.
+  hrRated?: number; hrValue?: number | null; hrBonus?: number | null;
 }
 
 async function loadRows(cycleId: string, session: AuthSession): Promise<Row[]> {
@@ -24,7 +28,7 @@ async function loadRows(cycleId: string, session: AuthSession): Promise<Row[]> {
     `SELECT a.id, a.staffid AS "staffId", s.name, t.displayname AS "roleName", s.subteam AS "subTeam",
             rv.name AS "reviewerName", fa.name AS "finalApproverName", a.status,
             a.krapoints::float AS kra, a.valuepoints::float AS value, a.bonuspoints::float AS bonus,
-            a.totalpoints::float AS total, a.outcome, a.finalisedat AS "finalisedAt", a.senttohrat AS "sentToHrAt"
+            a.totalpoints::float AS total, a.outcome, a.finalisedat AS "finalisedAt", a.senttohrat AS "sentToHrAt", a.hrcompletedat AS "hrCompletedAt"
      FROM kpi_appraisal a
      JOIN staff s ON s.id = a.staffid JOIN staff rv ON rv.id = a.reviewerid JOIN staff fa ON fa.id = a.finalapproverid
      JOIN kpi_template t ON t.id = a.templateid
@@ -32,7 +36,8 @@ async function loadRows(cycleId: string, session: AuthSession): Promise<Row[]> {
      ORDER BY s.name`,
     [cycleId, session.role, session.departmentId]
   );
-  return res.rows;
+  const { out } = await loadHrProgress(cycleId, res.rows.map((r) => r.id));
+  return res.rows.map((r) => ({ ...r, hrRated: out.get(r.id)?.rated ?? 0, hrValue: out.get(r.id)?.value ?? null, hrBonus: out.get(r.id)?.bonus ?? null }));
 }
 
 export async function getHrReport(cycleId: string, session: AuthSession): Promise<Result<unknown>> {
