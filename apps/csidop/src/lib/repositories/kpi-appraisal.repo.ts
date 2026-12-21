@@ -292,6 +292,13 @@ async function buildDetail(a: AppraisalRow, actor: Actor) {
          FROM kpi_score_change c JOIN staff s ON s.id = c.changedby
          WHERE c.appraisalid = $1 ORDER BY c.changedat, c.id`, [id])).rows
     : [];
+  // HR's own column of the form: for the HOD, the SVP and the HR report only. Never for the staff member or a Solution Manager.
+  const hrRows = mayReadChanges
+    ? (await poolDb.query(`SELECT itemid AS "itemId", rating, comment FROM kpi_hr_rating WHERE appraisalid = $1`, [id])).rows as { itemId: string; rating: number; comment: string | null }[]
+    : [];
+  const hrDoneAt = mayReadChanges
+    ? ((await poolDb.query(`SELECT hrcompletedat AS "at" FROM kpi_appraisal WHERE id = $1`, [id])).rows[0]?.at as string | null | undefined) ?? null
+    : null;
   const nameOfPart = new Map<string, string>([...meta.lines.map((l) => [l.id, l.name] as [string, string]), ...meta.items.map((i) => [i.id, i.name] as [string, string])]);
   const svpChanges = changeRows.map((c: Record<string, unknown>) => ({
     id: c.id as string, stage: c.stage as Stage, changedBy: c.changedBy as string, changedAt: c.changedAt as string,
@@ -335,6 +342,7 @@ async function buildDetail(a: AppraisalRow, actor: Actor) {
     // True when the viewer is the SVP using the final-say edit: the form then asks for a reason with every change.
     svpAdjusts: actor.role === "SVP" && editable(ctx, actor).manager,
     svpChanges,
+    hr: { ratings: hrRows, completedAt: hrDoneAt },
     // Set when the viewer is a Solution Manager standing in for the HOD on this appraisal.
     acting: actsForApprover(ctx, actor) && actor.staffId !== a.finalApproverId ? { forName: a.finalApproverName, until: actingHodOf(a)?.to ?? null } : null,
     // Withdrawing is only offered while the superior has not started on it.

@@ -51,7 +51,8 @@ export type Role =
   | "TeamLead"
   | "TeamMember"
   | "BIMModeler"
-  | "BIMTeamLead";
+  | "BIMTeamLead"
+  | "HR";
 
 export type CapacityScope = "Department" | "Stream" | "Pod" | "Self";
 

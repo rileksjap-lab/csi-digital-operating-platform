@@ -16,6 +16,7 @@ interface Report {
     id: string; name: string; roleName: string; subTeam: string | null; reviewerName: string; finalApproverName: string;
     status: AppraisalStatus; kra: number | null; value: number | null; bonus: number | null; total: number | null;
     outcome: string | null; finalisedAt: string | null; sentToHrAt: string | null;
+    hrCompletedAt: string | null; hrRated: number; hrValue: number | null; hrBonus: number | null;
   }[];
   counts: { total: number; ready: number; pending: number; sent: number };
   blockers: string[];
@@ -40,6 +41,8 @@ export default function HrReportPage() {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const [reopenFor, setReopenFor] = useState<string | null>(null);
+  const [reopenReason, setReopenReason] = useState("");
 
   if (role && role !== "HOD" && role !== "SVP") {
     return <div className="rounded-lg border border-gray-200 bg-white p-6 text-sm text-gray-500">Only the HOD and the SVP can open the HR report.</div>;
@@ -70,7 +73,18 @@ export default function HrReportPage() {
     setBusy(false);
   }
 
+  async function reopen(id: string) {
+    setBusy(true); setResult(null);
+    const res = await fetch(`/api/kpi/hr-review/${id}/reopen`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: reopenReason }) });
+    const json = await res.json().catch(() => null);
+    if (json?.success) { setReopenFor(null); setReopenReason(""); setResult({ kind: "ok", text: "The HR review was reopened. HR can correct it and complete it again." }); await mutate(); }
+    else setResult({ kind: "error", text: json?.error?.message ?? "Could not reopen" });
+    setBusy(false);
+  }
+
   const d = data;
+  const hrOpen = d.rows.filter((r) => r.sentToHrAt && !r.hrCompletedAt).length;
+  const hrDone = d.rows.filter((r) => r.hrCompletedAt).length;
   const fmt = (n: number | null) => (n === null ? "–" : String(n));
   const card = (label: string, value: number, tone = "bg-white border-gray-200") => (
     <div className={`rounded-lg border px-4 py-3 ${tone}`}>
@@ -105,6 +119,11 @@ export default function HrReportPage() {
         {card("Waiting to be sent", d.counts.pending, "bg-amber-50 border-amber-200")}
         {card("Already sent to HR", d.counts.sent)}
       </div>
+      {d.counts.sent > 0 && (
+        <p className="text-sm text-gray-600">
+          HR is filling in its own column in CSIDOP: <strong>{hrDone}</strong> completed, <strong>{hrOpen}</strong> still open. HR&apos;s marks are shown beside yours on the PDF form and do not change the totals below.
+        </p>
+      )}
 
       <section className="rounded-lg border border-gray-200 bg-white">
         <div className="border-b border-gray-100 px-5 py-3">
@@ -144,12 +163,12 @@ export default function HrReportPage() {
       </section>
 
       <section className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
-        <table className="w-full min-w-[820px] text-sm">
+        <table className="w-full min-w-[980px] text-sm">
           <thead>
             <tr className="border-b border-gray-100 text-left text-xs text-gray-500">
               <th className="px-4 py-2">Name</th><th className="px-2 py-2">Role</th><th className="px-2 py-2">Status</th>
               <th className="px-2 py-2 text-right">KRA /60</th><th className="px-2 py-2 text-right">HR /40</th><th className="px-2 py-2 text-right">Bonus /20</th>
-              <th className="px-2 py-2 text-right">Total /120</th><th className="px-2 py-2">Outcome</th><th className="px-4 py-2" />
+              <th className="px-2 py-2 text-right">Total /120</th><th className="px-2 py-2">Outcome</th><th className="px-2 py-2">HR review</th><th className="px-4 py-2" />
             </tr>
           </thead>
           <tbody>
@@ -161,6 +180,25 @@ export default function HrReportPage() {
                 <td className="px-2 py-2 text-right">{fmt(r.kra)}</td><td className="px-2 py-2 text-right">{fmt(r.value)}</td>
                 <td className="px-2 py-2 text-right">{fmt(r.bonus)}</td><td className="px-2 py-2 text-right font-semibold">{fmt(r.total)}</td>
                 <td className="max-w-[260px] px-2 py-2 text-xs text-gray-600">{r.outcome ?? "–"}</td>
+                <td className="px-2 py-2 text-xs">
+                  {!r.sentToHrAt ? <span className="text-gray-400">–</span> : r.hrCompletedAt ? (
+                    <div>
+                      <span className="rounded-full bg-green-50 px-2 py-0.5 text-green-700">Completed</span>
+                      <div className="mt-1 text-gray-600">HR column: {fmt(r.hrValue)} /40 · bonus {fmt(r.hrBonus)} /20</div>
+                      {reopenFor === r.id ? (
+                        <div className="mt-1 space-y-1">
+                          <input value={reopenReason} onChange={(e) => setReopenReason(e.target.value)} placeholder="Why does HR need to change it?" className="w-48 rounded border border-gray-300 px-2 py-1 text-xs" />
+                          <div className="flex gap-1">
+                            <button onClick={() => reopen(r.id)} disabled={busy || reopenReason.trim().length < 5} className="rounded bg-primary-600 px-2 py-1 text-white disabled:opacity-40">Reopen</button>
+                            <button onClick={() => { setReopenFor(null); setReopenReason(""); }} className="rounded border border-gray-300 px-2 py-1 text-gray-600">Cancel</button>
+                          </div>
+                        </div>
+                      ) : <button onClick={() => setReopenFor(r.id)} className="link-action mt-1">Reopen for HR</button>}
+                    </div>
+                  ) : (
+                    <span className={`rounded-full px-2 py-0.5 ${r.hrRated > 0 ? "bg-amber-50 text-amber-800" : "bg-gray-100 text-gray-600"}`}>{r.hrRated > 0 ? `In progress (${r.hrRated} rated)` : "Waiting for HR"}</span>
+                  )}
+                </td>
                 <td className="whitespace-nowrap px-4 py-2 text-right">
                   <Link href={`/kpi/appraisals/${r.id}`} className="inline-block rounded border border-gray-300 bg-white px-3 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50">View</Link>
                   {(r.status === "Finalised" || r.status === "SentToHR") && <a href={`/api/kpi/appraisals/${r.id}/pdf`} className="ml-2 inline-block rounded border border-gray-300 bg-white px-3 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50">PDF</a>}
