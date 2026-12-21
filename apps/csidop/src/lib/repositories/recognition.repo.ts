@@ -24,6 +24,11 @@ const fail = (status: Fail["status"], message: string): Fail => ({ ok: false, st
 const TZ = "Asia/Kuala_Lumpur";
 const isManager = (s: AuthSession) => s.role === "HOD" || s.role === "SVP";
 
+/** Today's date in Malaysia ("YYYY-MM-DD"), whatever the server clock says. */
+export function todayKl(now = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
 /** Today's year and month in Malaysia, whatever the server clock says. */
 export function currentPeriod(now = new Date()): { year: number; month: number } {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit" }).formatToParts(now);
@@ -34,7 +39,7 @@ export function currentPeriod(now = new Date()): { year: number; month: number }
 
 interface RuleRow { id: string; code: RuleCode; label: string; description: string; points: number; monthlycap: number | null; active: boolean }
 interface BadgeRow { id: string; code: string; name: string; description: string; emoji: string; rulecode: RuleCode; threshold: number; scope: "month" | "year"; active: boolean }
-interface Setting { id: string | null; enabled: boolean; topN: number; startsFrom: string | null }
+interface Setting { id: string | null; enabled: boolean; topN: number; startsFrom: string | null; liveSince: string | null }
 
 async function loadRules(): Promise<RuleRow[]> {
   return (await query<RuleRow>(`SELECT id, code, label, description, points, monthlycap, active FROM recognition_rule ORDER BY sortorder, code`)).rows;
@@ -43,11 +48,12 @@ async function loadBadges(): Promise<BadgeRow[]> {
   return (await query<BadgeRow>(`SELECT id, code, name, description, emoji, rulecode, threshold, scope, active FROM recognition_badge ORDER BY sortorder, code`)).rows;
 }
 async function loadSetting(deptId: string): Promise<Setting> {
-  const res = await query<{ id: string; enabled: boolean; topn: number; startsfrom: string | null }>(
-    `SELECT id, enabled, topn, to_char(startsfrom, 'YYYY-MM-DD') AS startsfrom FROM recognition_setting WHERE deptid = $1`, [deptId]);
+  const res = await query<{ id: string; enabled: boolean; topn: number; startsfrom: string | null; livesince: string | null }>(
+    `SELECT id, enabled, topn, to_char(startsfrom, 'YYYY-MM-DD') AS startsfrom, to_char(livesince, 'YYYY-MM-DD') AS livesince
+     FROM recognition_setting WHERE deptid = $1`, [deptId]);
   const r = res.rows[0];
   // Not set up yet: switched off until the HOD has reviewed the rules.
-  return r ? { id: r.id, enabled: r.enabled, topN: r.topn, startsFrom: r.startsfrom } : { id: null, enabled: false, topN: 5, startsFrom: null };
+  return r ? { id: r.id, enabled: r.enabled, topN: r.topn, startsFrom: r.startsfrom, liveSince: r.livesince } : { id: null, enabled: false, topN: 5, startsFrom: null, liveSince: null };
 }
 
 const toRule = (r: RuleRow): Rule => ({ code: r.code, label: r.label, description: r.description, points: r.points, monthlyCap: r.monthlycap, active: r.active });
@@ -74,9 +80,9 @@ function put(counts: Counts, code: RuleCode, rows: { staffid: string; m: number;
   counts[code] = byStaff;
 }
 
-async function loadCounts(deptId: string, from: string, to: string, active: Set<RuleCode>): Promise<Counts> {
+async function loadCounts(deptId: string, from: string, to: string, liveFrom: string, active: Set<RuleCode>): Promise<Counts> {
   const p = [deptId, from, to];
-  const q = (sql: string) => query<Row>(sql, p).then((r) => r.rows);
+  const q = (sql: string, extra: string[] = []) => query<Row>(sql, [...p, ...extra]).then((r) => r.rows);
   const counts: Counts = {};
   const jobs: Promise<void>[] = [];
   const job = (codes: RuleCode[], run: () => Promise<void>) => { if (codes.some((c) => active.has(c))) jobs.push(run()); };
@@ -103,12 +109,15 @@ async function loadCounts(deptId: string, from: string, to: string, active: Set<
      WHERE t.status = 'Active' AND t.datecompleted >= $2::date AND t.datecompleted < $3::date
      GROUP BY 1, 2`)));
 
-  // One point per day with effort, logged within 3 days of the work: the habit we want, not the hours.
+  // One point per day with effort: the habit we want, not the hours. Days before Recognition went live count
+  // however late they were entered (otherwise the history would look empty); from the live date on, the effort
+  // must be logged within 3 days of the work.
   job(["effort_day"], async () => put(counts, "effort_day", await q(
     `SELECT e.staffid, EXTRACT(MONTH FROM e.logdate)::int AS m, COUNT(DISTINCT e.logdate)::int AS n
      FROM effort_log e ${PEOPLE("e.staffid")}
-     WHERE e.logdate >= $2::date AND e.logdate < $3::date AND e.hours > 0 AND ${KL("e.createdat")} <= e.logdate + 3
-     GROUP BY 1, 2`)));
+     WHERE e.logdate >= $2::date AND e.logdate < $3::date AND e.hours > 0
+       AND (e.logdate < $4::date OR ${KL("e.createdat")} <= e.logdate + 3)
+     GROUP BY 1, 2`, [liveFrom])));
 
   job(["evidence_added"], async () => put(counts, "evidence_added", await q(
     `SELECT ed.uploadedby AS staffid, EXTRACT(MONTH FROM ${KL("ed.uploadeddate")})::int AS m, COUNT(*)::int AS n
@@ -187,7 +196,8 @@ export async function getRecognition(
   // Events before "starts from" earn nothing; otherwise the whole of the year counts.
   const yearStart = `${year}-01-01`;
   const from = setting.startsFrom && setting.startsFrom > yearStart ? setting.startsFrom : yearStart;
-  const counts = await loadCounts(session.departmentId, from, `${year + 1}-01-01`, new Set(rules.filter((r) => r.active).map((r) => r.code)));
+  const liveFrom = setting.liveSince ?? todayKl();
+  const counts = await loadCounts(session.departmentId, from, `${year + 1}-01-01`, liveFrom, new Set(rules.filter((r) => r.active).map((r) => r.code)));
 
   const scores = new Map<string, PersonScore>(people.map((p) => [p.id, scorePerson(rules, badges, counts, p.id, month)]));
   const nameOf = new Map(people.map((p) => [p.id, p.name]));
@@ -254,10 +264,13 @@ export async function applyRecognitionConfig(session: AuthSession, op: Recogniti
   if (op.op === "setting.save") {
     const before = await loadSetting(session.departmentId);
     const res = await query<{ id: string }>(
-      `INSERT INTO recognition_setting (deptid, enabled, topn, startsfrom) VALUES ($1, $2, $3, $4)
-       ON CONFLICT (deptid) DO UPDATE SET enabled = EXCLUDED.enabled, topn = EXCLUDED.topn, startsfrom = EXCLUDED.startsfrom, updatedat = now()
+      // livesince is set the first time Recognition is switched on and never moved afterwards.
+      `INSERT INTO recognition_setting (deptid, enabled, topn, startsfrom, livesince)
+       VALUES ($1, $2::boolean, $3, $4, CASE WHEN $2::boolean THEN $5::date END)
+       ON CONFLICT (deptid) DO UPDATE SET enabled = EXCLUDED.enabled, topn = EXCLUDED.topn, startsfrom = EXCLUDED.startsfrom,
+         livesince = COALESCE(recognition_setting.livesince, CASE WHEN EXCLUDED.enabled THEN $5::date END), updatedat = now()
        RETURNING id`,
-      [session.departmentId, op.enabled, op.topN, op.startsFrom]);
+      [session.departmentId, op.enabled, op.topN, op.startsFrom, todayKl()]);
     const id = res.rows[0].id;
     if (before.enabled !== op.enabled) await audit(session, id, "Recognition switched", before.enabled ? "on" : "off", op.enabled ? "on" : "off");
     if (before.topN !== op.topN) await audit(session, id, "Leaderboard size", String(before.topN), String(op.topN));
