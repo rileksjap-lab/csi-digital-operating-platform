@@ -6,7 +6,7 @@
 
 export type RuleCode =
   | "wo_closed" | "wo_ontime" | "task_done" | "effort_day" | "evidence_added" | "discussion_post"
-  | "cert_verified" | "training_done" | "skill_assessed" | "it_quiz" | "tender_won";
+  | "cert_verified" | "training_done" | "skill_assessed" | "it_quiz" | "tender_won" | "tender_joined";
 
 export interface Rule {
   code: RuleCode;

@@ -68,6 +68,12 @@ const PEOPLE = (col: string) =>
    JOIN role r ON r.id = s.roleid AND r.rolecode NOT IN ('HOD', 'SVP')`;
 const KL = (col: string) => `(${col} AT TIME ZONE '${TZ}')::date`;
 
+// Closing date of a work order (alias w) as c.d: the latest "Approved" decision, the same definition the KPI
+// dashboard uses (updatedat is only a fallback: it changes whenever a closed work order is edited).
+const CLOSED_ON = `CROSS JOIN LATERAL (
+  SELECT ${KL(`COALESCE((SELECT MAX(ar.decisiondate) FROM approval_record ar WHERE ar.csi_wo_id = w.id AND ar.decision = 'Approved'), w.updatedat, w.createdat)`)} AS d
+) c`;
+
 type Row = { staffid: string; m: number; n: number; ontime?: number };
 
 function put(counts: Counts, code: RuleCode, rows: { staffid: string; m: number; n: number }[]) {
@@ -87,16 +93,12 @@ async function loadCounts(deptId: string, from: string, to: string, liveFrom: st
   const jobs: Promise<void>[] = [];
   const job = (codes: RuleCode[], run: () => Promise<void>) => { if (codes.some((c) => active.has(c))) jobs.push(run()); };
 
-  // Closing date = the latest "Approved" decision, the same definition the KPI dashboard uses
-  // (updatedat is only a fallback: it changes whenever a closed work order is edited).
   job(["wo_closed", "wo_ontime"], async () => {
     const rows = await q(
       `SELECT w.assignedto AS staffid, EXTRACT(MONTH FROM c.d)::int AS m, COUNT(*)::int AS n,
               COUNT(*) FILTER (WHERE w.duedate IS NOT NULL AND c.d <= w.duedate)::int AS ontime
        FROM csi_wo w ${PEOPLE("w.assignedto")}
-       CROSS JOIN LATERAL (
-         SELECT ${KL(`COALESCE((SELECT MAX(ar.decisiondate) FROM approval_record ar WHERE ar.csi_wo_id = w.id AND ar.decision = 'Approved'), w.updatedat, w.createdat)`)} AS d
-       ) c
+       ${CLOSED_ON}
        WHERE w.status = 'Closed' AND c.d >= $2::date AND c.d < $3::date
        GROUP BY 1, 2`);
     put(counts, "wo_closed", rows);
@@ -159,6 +161,15 @@ async function loadCounts(deptId: string, from: string, to: string, liveFrom: st
     `SELECT w.assignedto AS staffid, EXTRACT(MONTH FROM ${KL("w.tenderoutcomedate")})::int AS m, COUNT(*)::int AS n
      FROM csi_wo w ${PEOPLE("w.assignedto")}
      WHERE w.tenderoutcome = 'Won' AND ${KL("w.tenderoutcomedate")} >= $2::date AND ${KL("w.tenderoutcomedate")} < $3::date
+     GROUP BY 1, 2`)));
+
+  // Taking part in a tender: the owner of a closed "Tender / RFP" work order (the Opportunity Owner, the same
+  // definition as the Tender OO leaderboard in Reports), counted in the month the work order closed.
+  job(["tender_joined"], async () => put(counts, "tender_joined", await q(
+    `SELECT w.assignedto AS staffid, EXTRACT(MONTH FROM c.d)::int AS m, COUNT(*)::int AS n
+     FROM csi_wo w JOIN request_type rt ON rt.id = w.requesttypeid AND rt.typename = 'Tender / RFP' ${PEOPLE("w.assignedto")}
+     ${CLOSED_ON}
+     WHERE w.status = 'Closed' AND c.d >= $2::date AND c.d < $3::date
      GROUP BY 1, 2`)));
 
   await Promise.all(jobs);

@@ -25,6 +25,7 @@ Menu: **Recognition**. Recognition only: it never changes KPI appraisal marks.
 | Training completed | 10 | none | Training plan item marked Completed |
 | Skill self-assessment confirmed | 5 | none | Reviewed and confirmed |
 | IT knowledge quiz taken | 5 | none | Quarterly quiz attempt |
+| Tender bid taken part in | 5 | none | Owner of a closed "Tender / RFP" work order (same as the Tender OO leaderboard), counted in the month it closed, won or not. On top of "work order closed" |
 | Tender won | 15 | none | Tender work order recorded as Won |
 
 The monthly maximum stops points being farmed (for example splitting one task into ten).
