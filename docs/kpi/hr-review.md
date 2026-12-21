@@ -10,6 +10,10 @@ The paper form has an **HOD** column and an **HR** column for the 17 items (13 v
 4. **Complete review** needs all 17 items rated. The confirmation shows how the total and outcome will change. Then HR's column is locked.
 5. If HR must correct something, the **HOD or SVP reopens** it from the HR report (a reason is required and goes to the audit log).
 
+### Printing the form
+
+After HR completes the review, the locked HR form shows **Download PDF form (print)**. It is the same full PDF the HOD sends to HR by email (self, superior, HOD and HR columns, all comments, Final Weightage using HR's marks). It is available only to HR, only for an appraisal sent to HR, and only after Complete (before that the server answers 409).
+
 ### HR's marks replace the HOD's marks
 
 When HR completes the review, **HR's marks replace the HOD's marks for all 17 items** (items 1-13 value and 14-17 bonus, item 8 Employee Certifications included) in the final result:
