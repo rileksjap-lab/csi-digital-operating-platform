@@ -80,6 +80,8 @@ const SECTIONS: { key: Section; label: string; icon: string }[] = [
   { key: "audit-log", label: "Audit Log", icon: "M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" },
 ];
 
+const AUDITOR_SECTIONS: Section[] = ["audit-log", "staff", "roles", "departments", "permissions"];
+
 const MODULES = [
   { code: "dashboard", label: "Dashboard" },
   { code: "work_orders", label: "Work Orders" },
@@ -123,7 +125,9 @@ function SectionHeader({ title, description, action }: { title: string; descript
 
 export default function AdminPage() {
   const user = useAuthStore((s) => s.user);
-  const [section, setSection] = useState<Section>("pending-approvals");
+  const [section, setSection] = useState<Section>(user?.readOnly ? "audit-log" : "pending-approvals");
+  // The Auditor gets only what an audit needs: the audit log and who has access.
+  const sections = user?.readOnly ? SECTIONS.filter((s) => AUDITOR_SECTIONS.includes(s.key)) : SECTIONS;
 
   const rc = user?.roleCode ?? "";
   const isAdmin = user?.systemConfigFlag || rc === "HOD" || rc === "SM";
@@ -143,7 +147,7 @@ export default function AdminPage() {
 
       <div className="flex gap-6">
         <nav className="w-56 shrink-0 space-y-0.5">
-          {SECTIONS.map((s) => (
+          {sections.map((s) => (
             <button
               key={s.key}
               onClick={() => setSection(s.key)}

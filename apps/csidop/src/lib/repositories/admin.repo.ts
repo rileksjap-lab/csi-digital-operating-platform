@@ -349,6 +349,18 @@ export async function listStaffAdmin(
   return rows;
 }
 
+/** An Auditor kept inside CSI would show up in CSI's staff, capacity and leave lists as if they were staff there. */
+export const AUDITOR_IN_CSI = "Give an Auditor account a department other than CSI, so it does not appear in CSI's staff lists";
+
+async function refuseAuditorInCsi(client: { query: (q: string, p: unknown[]) => Promise<{ rows: unknown[] }> }, staffId: string) {
+  const { rows } = await client.query(
+    `SELECT 1 FROM staff s JOIN role r ON r.id = s.roleid JOIN department d ON d.id = s.deptid
+     WHERE s.id = $1 AND r.rolecode = 'AUDITOR' AND d.deptcode = 'CSI'`,
+    [staffId]
+  );
+  if (rows.length) throw new Error(AUDITOR_IN_CSI);
+}
+
 export async function patchStaff(
   staffId: string,
   input: {
@@ -393,6 +405,7 @@ export async function patchStaff(
       `UPDATE staff SET ${sets.join(", ")} WHERE id = $${params.length}`, params
     );
     if (!rowCount) { await client.query("ROLLBACK"); return null; }
+    await refuseAuditorInCsi(client, staffId);
     await insertAuditEntry({ entityName: "STAFF", entityId: staffId, action: "Update", newValue: JSON.stringify(input), performedBy: session.staffId }, client);
     await client.query("COMMIT");
 
@@ -438,6 +451,7 @@ export async function createStaff(
       [input.staffCode, input.name, input.email, input.roleId, input.deptId, input.subTeam ?? null, pf, dailyHours]
     );
     const staffId = rows[0].id;
+    await refuseAuditorInCsi(client, staffId);
     await insertAuditEntry(
       { entityName: "STAFF", entityId: staffId, action: "Insert", newValue: JSON.stringify(input), performedBy: session.staffId },
       client
@@ -722,7 +736,7 @@ export interface AuditLogEntry {
 }
 
 export async function listAuditLog(
-  filters: { entityName?: string; action?: string; staffId?: string; from?: string; to?: string; limit?: number; offset?: number }
+  filters: { entityName?: string; action?: string; staffId?: string; from?: string; to?: string; limit?: number; offset?: number; exclude?: string[] }
 ): Promise<{ rows: AuditLogEntry[]; total: number }> {
   const params: unknown[] = [];
   const wheres: string[] = [];
@@ -732,6 +746,8 @@ export async function listAuditLog(
   if (filters.staffId) { params.push(filters.staffId); wheres.push(`a.performedby = $${params.length}`); }
   if (filters.from) { params.push(filters.from); wheres.push(`a.performedat >= $${params.length}::timestamptz`); }
   if (filters.to) { params.push(filters.to); wheres.push(`a.performedat <= $${params.length}::timestamptz`); }
+
+  if (filters.exclude?.length) { params.push(filters.exclude); wheres.push(`NOT (a.entityname = ANY($${params.length}::text[]))`); }
 
   const whereStr = wheres.length ? "WHERE " + wheres.join(" AND ") : "";
   const limit = filters.limit ?? 50;

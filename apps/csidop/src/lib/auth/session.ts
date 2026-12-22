@@ -29,6 +29,7 @@ export const ROLE_CODE_MAP: Record<string, Role> = {
   BIM_TL: "BIMTeamLead",
   BIM_MOD: "BIMModeler",
   HR: "HR",
+  AUDITOR: "Auditor",
 };
 
 export function sessionCookieOptions() {

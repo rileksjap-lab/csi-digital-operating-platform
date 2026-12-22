@@ -52,7 +52,8 @@ export type Role =
   | "TeamMember"
   | "BIMModeler"
   | "BIMTeamLead"
-  | "HR";
+  | "HR"
+  | "Auditor";
 
 export type CapacityScope = "Department" | "Stream" | "Pod" | "Self";
 
@@ -70,6 +71,8 @@ export interface AuthSession {
   subTeam: string | null;
   capacityScope: CapacityScope;
   systemConfigFlag: boolean;
+  /** Set for the Auditor: the session carries the HOD's read view and every write is refused */
+  readOnly?: boolean;
   /** ISO 8601 expiry of the Redis session key */
   expiresAt: string;
 }

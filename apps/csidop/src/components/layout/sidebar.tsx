@@ -50,9 +50,9 @@ export default function Sidebar({ mobileOpen, onClose }: SidebarProps) {
   // HR fills in its column of the KPI appraisal and can read Recognition, so those are the only things in its menu.
   const items = user?.role === "HR"
     ? [HR_ITEM, ...NAV_ITEMS.filter((i) => i.href === "/recognition")]
-    : user?.systemConfigFlag
-      ? [...NAV_ITEMS, ADMIN_ITEM]
-      : NAV_ITEMS;
+    : (user?.systemConfigFlag ? [...NAV_ITEMS, ADMIN_ITEM] : NAV_ITEMS)
+      // The Auditor sees every module except the KPI appraisal.
+      .filter((i) => !(user?.readOnly && i.href === "/kpi/appraisals"));
 
   const sidebarContent = (
     <>

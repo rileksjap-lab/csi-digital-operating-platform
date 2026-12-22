@@ -4,6 +4,7 @@ import { unauthorized, forbidden } from "@/lib/response";
 import { verifySessionJwt } from "@/lib/auth/jwt";
 import { query } from "@/lib/db/pool";
 import { ROLE_CODE_MAP } from "@/lib/auth/session";
+import { auditorMayCall, auditorMayRead, auditorView } from "@/lib/auth/auditor";
 import type { AuthSession, Role, CapacityScope } from "@/lib/types/api";
 
 export interface ScopeFilter {
@@ -37,6 +38,18 @@ export async function requireAuth(request: NextRequest): Promise<AuthSession> {
     }
   }
 
+  // The Auditor reads everything and writes nothing. Refused here, before any route sees the request,
+  // so it also covers routes added later.
+  if (session.role === "Auditor") {
+    if (!auditorMayCall(request.method, request.nextUrl.pathname)) {
+      throw forbidden("Auditor accounts are read-only");
+    }
+    if (!auditorMayRead(request.nextUrl.pathname)) {
+      throw forbidden("The Auditor role does not include this information");
+    }
+    return auditorView(session);
+  }
+
   return session;
 }
 
@@ -54,6 +67,7 @@ const HR_ALLOWED_EXACT = ["/api/recognition"];
  */
 export async function requireKpiAuth(request: NextRequest): Promise<AuthSession> {
   const session = await requireAuth(request);
+  if (session.readOnly) return session;
   const res = await query<{ rolecode: string | null }>(
     `SELECT kr.rolecode FROM staff s LEFT JOIN role kr ON kr.id = s.kpiroleid WHERE s.id = $1`,
     [session.staffId]

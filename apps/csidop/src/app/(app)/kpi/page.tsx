@@ -104,6 +104,7 @@ export default function KpiDashboardPage() {
   const [period, setPeriod] = useState(periods[0]);
   const [showTargets, setShowTargets] = useState(false);
   const isHod = useAuthStore((s) => s.user?.kpiRole) === "HOD";
+  const readOnly = !!useAuthStore((s) => s.user?.readOnly);
 
   const { data, error, isLoading, mutate } = useSWR<KpiData>(
     `/api/kpi?period=${period}`,
@@ -158,11 +159,13 @@ export default function KpiDashboardPage() {
         </div>
       </div>
 
+      {!readOnly && (
       <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
         These numbers show how work is going (SLA, completion, utilisation, tender wins). They are{" "}
         <span className="font-medium">not</span> the KPI appraisal score. The appraisal (self-assessment, review, 1:1 and final score out of 120) is under{" "}
         <Link href="/kpi/appraisals" className="font-medium underline">KPI Appraisal</Link>.
       </div>
+      )}
 
       {isHod && showTargets && (
         <KpiTargetsPanel

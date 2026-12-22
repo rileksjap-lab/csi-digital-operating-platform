@@ -3,6 +3,7 @@ import { requireAuth } from "@/lib/auth/guards";
 import { ok, internalError } from "@/lib/response";
 import { requireSystemConfig } from "@/lib/validations/admin.schema";
 import { listAuditLog } from "@/lib/repositories/admin.repo";
+import { AUDITOR_HIDDEN_AUDIT } from "@/lib/auth/auditor";
 
 export async function GET(request: NextRequest) {
   try {
@@ -18,6 +19,7 @@ export async function GET(request: NextRequest) {
       to: sp.get("to") ?? undefined,
       limit: sp.get("limit") ? parseInt(sp.get("limit")!, 10) : 50,
       offset: sp.get("offset") ? parseInt(sp.get("offset")!, 10) : 0,
+      exclude: session.readOnly ? AUDITOR_HIDDEN_AUDIT : undefined,
     };
 
     const result = await listAuditLog(filters);

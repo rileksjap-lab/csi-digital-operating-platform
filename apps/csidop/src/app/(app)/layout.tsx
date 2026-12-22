@@ -7,6 +7,7 @@ import { apiFetcher } from "@/lib/api/fetcher";
 import type { MeResponse } from "@/lib/stores/auth.store";
 import Sidebar from "@/components/layout/sidebar";
 import Topbar from "@/components/layout/topbar";
+import ReadOnlyButtons from "@/components/layout/read-only-buttons";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -34,7 +35,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     if (isHr && !onHrPage) router.replace("/kpi/hr-review");
   }, [isHr, onHrPage, router]);
 
-  if (isLoading || (isHr && !onHrPage)) {
+  // The Auditor does not get the KPI appraisal pages (the server refuses their data as well).
+  const auditorOnAppraisal = !!user?.readOnly && pathname.startsWith("/kpi/");
+  useEffect(() => {
+    if (auditorOnAppraisal) router.replace("/kpi");
+  }, [auditorOnAppraisal, router]);
+
+  if (isLoading || (isHr && !onHrPage) || auditorOnAppraisal) {
     return (
       <div className="flex h-screen items-center justify-center bg-navy-900">
         <div className="flex flex-col items-center gap-3">
@@ -48,8 +55,14 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex h-screen overflow-hidden bg-gray-100">
       <Sidebar mobileOpen={mobileMenuOpen} onClose={() => setMobileMenuOpen(false)} />
+      {user?.readOnly && <ReadOnlyButtons />}
       <div className="flex flex-1 flex-col overflow-hidden">
         <Topbar onMenuToggle={() => setMobileMenuOpen((v) => !v)} />
+        {user?.readOnly && (
+          <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900 lg:px-6">
+            <strong>Read-only (Auditor).</strong> You can view and download. Changing anything is refused.
+          </div>
+        )}
         <main className="flex-1 overflow-y-auto bg-gray-50 p-4 lg:p-6">
           {children}
         </main>
