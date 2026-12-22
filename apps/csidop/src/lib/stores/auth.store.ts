@@ -18,6 +18,8 @@ export interface MeResponse {
   subTeam: string | null;
   capacityScope: CapacityScope;
   systemConfigFlag: boolean;
+  /** Auditor: everything is visible, nothing can be changed */
+  readOnly?: boolean;
 }
 
 interface AuthState {

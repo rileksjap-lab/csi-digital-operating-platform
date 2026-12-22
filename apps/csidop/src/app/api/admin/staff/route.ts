@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { requireAuth } from "@/lib/auth/guards";
 import { ok, zodError, notFound, badRequest, internalError } from "@/lib/response";
 import { requireSystemConfig, staffListQuerySchema, staffPatchSchema, staffCreateSchema } from "@/lib/validations/admin.schema";
-import { listStaffAdmin, patchStaff, createStaff } from "@/lib/repositories/admin.repo";
+import { listStaffAdmin, patchStaff, createStaff, AUDITOR_IN_CSI } from "@/lib/repositories/admin.repo";
 
 export async function GET(request: NextRequest) {
   try {
@@ -35,6 +35,7 @@ export async function POST(request: NextRequest) {
     return ok(created);
   } catch (err) {
     if (err instanceof Response) return err;
+    if (err instanceof Error && err.message === AUDITOR_IN_CSI) return badRequest(AUDITOR_IN_CSI);
     const pgErr = err as { code?: string; constraint?: string };
     if (pgErr.code === "23505") {
       if (pgErr.constraint?.includes("staffcode")) return badRequest("Staff code already exists");
@@ -63,6 +64,7 @@ export async function PATCH(request: NextRequest) {
     return ok(updated);
   } catch (err) {
     if (err instanceof Response) return err;
+    if (err instanceof Error && err.message === AUDITOR_IN_CSI) return badRequest(AUDITOR_IN_CSI);
     console.error("[admin/staff] PATCH error", err);
     return internalError(request.headers.get("x-request-id") ?? "unknown");
   }
